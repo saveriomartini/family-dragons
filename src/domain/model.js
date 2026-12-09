@@ -17,7 +17,9 @@
 //   recurring:     [{ id, label, kind, accountId, categoryId, amount, frequency: 'monthly' | 'yearly',
 //                     dayOfMonth, monthOfYear?, startMonth, endMonth? }],
 //   exchangeRates: [{ month: 'YYYY-MM', currency, rate }],              // 1 unità = rate in base
-//   categoryRules: null | { merchantRules, signedRules, keywordRules, kindRules, sectorRules }
+//   categoryRules: null | { merchantRules, signedRules, keywordRules, kindRules, sectorRules },
+//   commitments?:  [Commitment],      // voci ricorrenti: vedi domain/commitments.js
+//   settings?:     { incomeCategoryIds?: [id] }   // entrate che contano per il disponibile
 // }
 //
 // Importi interi in centesimi e sempre positivi: il segno lo dà `kind`.
@@ -32,6 +34,7 @@
 // Il giroconto resta comunque escluso da entrate e uscite.
 
 import { isCurrency } from './money.js'
+import { validateCommitments } from './commitments.js'
 import { isDay, isMonth } from './dates.js'
 
 export const SCHEMA_VERSION = 1
@@ -71,6 +74,7 @@ export function validateData(data) {
   if (!isCurrency(data.baseCurrency)) errors.push(`Valuta di base non supportata: ${data.baseCurrency}`)
 
   if (data.categoryRules != null && typeof data.categoryRules !== 'object') errors.push('Regole di categoria non valide')
+  if (data.commitments != null && !Array.isArray(data.commitments)) errors.push('Voci ricorrenti non valide')
 
   const lists = ['members', 'accounts', 'categories', 'transactions', 'budgets', 'recurring', 'exchangeRates']
   for (const key of lists) {
@@ -162,6 +166,11 @@ export function validateData(data) {
     if (r.frequency === 'yearly' && !(r.monthOfYear >= 1 && r.monthOfYear <= 12)) errors.push(`${where}: mese dell'anno non valido`)
     if (!isMonth(r.startMonth)) errors.push(`${where}: mese di inizio non valido`)
     if (r.endMonth != null && (!isMonth(r.endMonth) || r.endMonth < r.startMonth)) errors.push(`${where}: mese di fine non valido`)
+  }
+
+  errors.push(...validateCommitments(data.commitments, new Set(data.categories.map((c) => c.id))))
+  for (const id of data.settings?.incomeCategoryIds ?? []) {
+    if (!categories.has(id)) errors.push(`Impostazioni: categoria di entrata sconosciuta ${id}`)
   }
 
   for (const x of data.exchangeRates) {

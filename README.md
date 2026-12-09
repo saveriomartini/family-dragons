@@ -33,6 +33,19 @@ dati inventati e `.gitignore` esclude export, CSV e XML.
   (`load` / `save` / `clear`, asincroni): basterà un `createApiRepository` con
   lo stesso contratto, senza toccare dominio e UI.
 
+## Le tre domande dell'app
+
+- **Questo mese**: quanto resta per le spese variabili. Disponibile = entrate (previste o
+  reali) − quote mensili delle spese fisse obbligatorie − abbonamenti; poi si sottraggono le
+  spese variabili del mese. Zoom gruppo → categoria → esercente → movimenti.
+- **Abbonamenti**: costo annuo di ogni abbonamento, canale di pagamento, decisione
+  (tengo / da valutare / da disdire). Le voci pagate dentro un'altra (es. App Store nella
+  bolletta del telefono) sono mostrate dentro il loro contenitore e non contate due volte.
+- **Scadenze**: rinnovi dei prossimi 12 mesi e data entro cui disdire.
+
+Le voci ricorrenti e le entrate che contano stanno nel file di configurazione personale
+(categorie, regole, voci ricorrenti): un file di dati, mai nel repository.
+
 ## Import degli export UBS
 
 Scheda **Importa**: si caricano una volta le regole (`regole.json`, un file di dati
@@ -83,6 +96,9 @@ src/data/
 | D13 | Le categorie sono nette: un'entrata su una categoria di spesa è un rimborso | Rimborsi della cassa malati, amici che restituiscono la loro parte |
 | D14 | Le regole di categoria sono dati (salvati e cifrati con il resto), il repository contiene solo il motore | Le regole rivelano esercenti, medici, datori di lavoro: il repository è pubblico |
 | D15 | Persistenza su IndexedDB, con ripiego su localStorage | Due anni di movimenti occupano ~2 MB, vicino al limite di ~5 MB del localStorage |
+| D16 | Tre tipi di uscita: fissa obbligatoria, abbonamento, variabile. Il tipo sta sulla voce ricorrente (esercente), non sulla categoria | Nella stessa categoria convivono spese fisse e variabili (Swisscom vs acquisti) |
+| D17 | Le spese fisse contano come quota mensile: trimestrali 1/3, annuali 1/12; dallo storico: mensili = mediana dei mesi pagati, annuali = ultimo rinnovo, irregolari = media 12 mesi | Il mese della rata non deve sembrare un disastro; un abbonamento nuovo vale subito il prezzo pieno |
+| D18 | Entrate del mese = max(previste, reali); previste = media 6 mesi delle categorie scelte. Le entrate non previste non aumentano il disponibile | Prudenza: regali e rimborsi straordinari non diventano budget |
 
 ## Prossimi passi
 

@@ -2,6 +2,8 @@
 import { onMounted, ref } from 'vue'
 import { createBrowserRepository } from './data/repository.js'
 import MonthView from './components/MonthView.vue'
+import SubscriptionsView from './components/SubscriptionsView.vue'
+import DeadlinesView from './components/DeadlinesView.vue'
 import ImportView from './components/ImportView.vue'
 import DataView from './components/DataView.vue'
 
@@ -39,7 +41,9 @@ async function clear() {
   <main class="page">
     <h1>Family Dragons</h1>
     <nav class="tabs">
-      <button type="button" :class="{ active: tab === 'month' }" @click="tab = 'month'">Mese</button>
+      <button type="button" :class="{ active: tab === 'month' }" @click="tab = 'month'">Questo mese</button>
+      <button type="button" :class="{ active: tab === 'subs' }" @click="tab = 'subs'">Abbonamenti</button>
+      <button type="button" :class="{ active: tab === 'deadlines' }" @click="tab = 'deadlines'">Scadenze</button>
       <button type="button" :class="{ active: tab === 'import' }" @click="tab = 'import'">Importa</button>
       <button type="button" :class="{ active: tab === 'data' }" @click="tab = 'data'">Dati</button>
     </nav>
@@ -48,6 +52,8 @@ async function clear() {
 
     <template v-if="data">
       <MonthView v-if="tab === 'month'" :data="data" />
+      <SubscriptionsView v-else-if="tab === 'subs'" :data="data" @save="save" />
+      <DeadlinesView v-else-if="tab === 'deadlines'" :data="data" />
       <ImportView v-else-if="tab === 'import'" :data="data" @save="save" />
       <DataView v-else :data="data" @save="save" @clear="clear" />
     </template>

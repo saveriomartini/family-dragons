@@ -255,3 +255,15 @@ describe('regole con condizione sul testo', () => {
     expect(categorize({ merchantKey: 'STATO DEMO', amount: 100, text: 'Restituzione imposta' }, r).categoryId).toBe('imposte')
   })
 })
+
+describe('ricaricare la configurazione', () => {
+  it('aggiorna nome e gruppo delle categorie esistenti', () => {
+    const first = loadRules(emptyData(), rules).data
+    const renamed = { ...rules, categories: rules.categories.map((c) => (c.id === 'mutuo' ? { ...c, name: 'Ipoteca', group: 'Abitazione' } : c)) }
+    const again = loadRules(first, renamed).data
+    const c = again.categories.find((x) => x.id === 'mutuo')
+    expect(c.name).toBe('Ipoteca')
+    expect(c.group).toBe('Abitazione')
+    expect(again.categories).toHaveLength(first.categories.length)
+  })
+})

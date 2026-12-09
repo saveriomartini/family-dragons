@@ -1,116 +1,113 @@
 <script setup>
+// «Questo mese»: quanto resta per le spese variabili, e dove sono andati i soldi.
 import { computed, ref } from 'vue'
-import { monthlyReport } from '../domain/budget.js'
-import { recurringForMonth } from '../domain/recurring.js'
-import { accountBalance } from '../domain/balances.js'
+import { monthPlan, drilldown, upcomingRenewals } from '../domain/commitments.js'
 import { addMonths, currentMonth } from '../domain/dates.js'
 import { formatAmount } from '../domain/money.js'
+import DrillNode from './DrillNode.vue'
 
 const props = defineProps({
   data: { type: Object, required: true }
 })
 
-const latestMonth = computed(() => {
-  const last = props.data.transactions.at(-1)
-  return last ? last.date.slice(0, 7) : currentMonth()
-})
-const month = ref(null)
-const shownMonth = computed(() => month.value ?? latestMonth.value)
+const today = new Date().toISOString().slice(0, 10)
+const month = ref(currentMonth())
+const currency = computed(() => props.data.baseCurrency)
+const money = (c) => formatAmount(c, currency.value)
 
-const report = computed(() => monthlyReport(props.data, shownMonth.value))
-const money = (cents) => (cents == null ? '—' : formatAmount(cents, report.value.currency))
+const plan = computed(() => monthPlan(props.data, month.value, {
+  incomeCategoryIds: props.data.settings?.incomeCategoryIds,
+  today
+}))
+const tree = computed(() => drilldown(props.data, plan.value.variable))
+const maxGroup = computed(() => Math.max(1, ...tree.value.map((g) => g.total)))
+const hasCommitments = computed(() => (props.data.commitments ?? []).length > 0)
+const soon = computed(() => upcomingRenewals(props.data, today, 2).filter((r) => r.deadline && r.deadline >= today))
+const showFixed = ref(false)
+
 const monthLabel = computed(() => {
-  const [y, m] = shownMonth.value.split('-').map(Number)
+  const [y, m] = month.value.split('-').map(Number)
   return new Date(y, m - 1, 1).toLocaleDateString('it-CH', { month: 'long', year: 'numeric' })
 })
-
-// Righe di spesa raggruppate, solo quelle con movimenti o budget.
-const groups = computed(() => {
-  const out = new Map()
-  for (const r of report.value.rows) {
-    if (!r.spent && !r.budget) continue
-    const g = r.group ?? 'Altro'
-    if (!out.has(g)) out.set(g, { name: g, total: 0, rows: [] })
-    out.get(g).rows.push(r)
-    out.get(g).total += r.spent
-  }
-  return [...out.values()].sort((a, b) => b.total - a.total)
+const isCurrent = computed(() => month.value === currentMonth())
+const usedShare = computed(() => {
+  const p = plan.value
+  return p.available > 0 ? Math.min(1, Math.max(0, p.variableSpent / p.available)) : 1
 })
-const incomes = computed(() => report.value.incomeRows.filter((r) => r.amount))
-const uncategorizedCount = computed(() =>
-  props.data.transactions.filter((t) => t.kind !== 'transfer' && !t.categoryId && t.date.startsWith(shownMonth.value)).length
-)
-const pending = computed(() => recurringForMonth(props.data, shownMonth.value).filter((r) => !r.transactionId))
-const bankAccounts = computed(() =>
-  props.data.accounts.filter((a) => a.type !== 'card').map((a) => ({ ...a, balance: accountBalance(props.data, a.id) }))
-)
 </script>
 
 <template>
   <section>
-    <nav class="row-actions">
-      <button type="button" class="btn secondary" aria-label="Mese precedente" @click="month = addMonths(shownMonth, -1)">‹</button>
-      <strong style="text-transform: capitalize; min-width: 10em; text-align: center">{{ monthLabel }}</strong>
-      <button type="button" class="btn secondary" aria-label="Mese successivo" @click="month = addMonths(shownMonth, 1)">›</button>
+    <nav class="month-nav">
+      <button type="button" class="btn secondary" aria-label="Mese precedente" @click="month = addMonths(month, -1)">‹</button>
+      <strong>{{ monthLabel }}</strong>
+      <button type="button" class="btn secondary" aria-label="Mese successivo" @click="month = addMonths(month, 1)">›</button>
     </nav>
 
-    <div class="cards">
-      <div class="card"><div class="label">Entrate</div><div class="value">{{ money(report.income) }}</div></div>
-      <div class="card"><div class="label">Uscite</div><div class="value">{{ money(report.expense) }}</div></div>
-      <div class="card"><div class="label">Saldo del mese</div><div class="value" :class="report.net < 0 ? 'neg' : 'ok'">{{ money(report.net) }}</div></div>
+    <p v-if="!hasCommitments" class="alert">
+      Nessuna spesa fissa definita: carica il file di configurazione nella scheda Importa.
+    </p>
+
+    <div class="hero" :class="{ negative: plan.remaining < 0 }">
+      <div class="hero-label">{{ isCurrent ? 'Resta per le spese variabili' : 'Rimasto per le spese variabili' }}</div>
+      <div class="hero-value">{{ money(plan.remaining) }}</div>
+      <div v-if="plan.pace && plan.pace.daysLeft > 0" class="hero-sub">
+        {{ plan.pace.daysLeft }} giorni · circa {{ money(plan.pace.perDay) }} al giorno
+      </div>
+      <div class="meter" aria-hidden="true"><span :style="{ width: `${usedShare * 100}%` }" /></div>
+      <div class="hero-sub">
+        Speso {{ money(plan.variableSpent) }} di {{ money(plan.available) }} disponibili
+      </div>
     </div>
 
-    <p v-if="report.missingRates.length" class="alert">
-      Manca il tasso di cambio per: {{ report.missingRates.join(', ') }}. Quei movimenti non sono conteggiati.
-    </p>
-    <p v-if="uncategorizedCount" class="alert">
-      {{ uncategorizedCount }} movimenti di questo mese sono senza categoria ({{ money(report.uncategorized) }}).
+    <div v-if="plan.pace" class="pace" :class="plan.pace.lastWeek > plan.pace.weeklyTarget ? 'neg' : 'ok'">
+      Ultimi 7 giorni: {{ money(plan.pace.lastWeek) }} · ritmo per chiudere in pari: {{ money(plan.pace.weeklyTarget) }} a settimana
+    </div>
+
+    <p v-for="r in soon" :key="r.commitment.id + r.date" class="alert">
+      Entro il {{ r.deadline.split('-').reverse().join('.') }}: decidere se tenere {{ r.label }} (rinnovo il {{ r.date.split('-').reverse().join('.') }}).
     </p>
 
-    <h2>Uscite</h2>
-    <table>
-      <thead>
-        <tr><th>Categoria</th><th class="num">Budget</th><th class="num">Speso</th><th class="num">Rimanente</th></tr>
-      </thead>
+    <h2>Il conto del mese</h2>
+    <table class="ledger">
       <tbody>
-        <template v-for="g in groups" :key="g.name">
-          <tr class="group"><td>{{ g.name }}</td><td /><td class="num">{{ money(g.total) }}</td><td /></tr>
-          <tr v-for="row in g.rows" :key="row.categoryId" :class="{ neg: row.over }">
-            <td>{{ row.name }}</td>
-            <td class="num">{{ money(row.budget) }}</td>
-            <td class="num">{{ money(row.spent) }}</td>
-            <td class="num">{{ money(row.remaining) }}</td>
-          </tr>
-        </template>
-        <tr v-if="report.uncategorized">
-          <td><em>Senza categoria</em></td><td class="num">—</td><td class="num">{{ money(report.uncategorized) }}</td><td class="num">—</td>
+        <tr>
+          <td>Entrate {{ plan.income.actual >= plan.income.expected ? 'reali' : 'previste' }}</td>
+          <td class="num">{{ money(plan.income.used) }}</td>
         </tr>
+        <tr v-if="plan.income.actual < plan.income.expected" class="muted small">
+          <td>già arrivate</td><td class="num">{{ money(plan.income.actual) }}</td>
+        </tr>
+        <tr>
+          <td>
+            <button type="button" class="link" @click="showFixed = !showFixed">Spese fisse obbligatorie</button>
+          </td>
+          <td class="num">−{{ money(plan.mandatoryTotal) }}</td>
+        </tr>
+        <tr v-for="c in showFixed ? plan.mandatory : []" :key="c.id" class="sub">
+          <td>{{ c.name }}<span v-if="c.frequency !== 'monthly'" class="muted"> · quota {{ c.frequency === 'quarterly' ? '1/3' : c.frequency === 'yearly' ? '1/12' : 'media' }}</span></td>
+          <td class="num">{{ money(c.quota) }}</td>
+        </tr>
+        <tr>
+          <td>
+            <button type="button" class="link" @click="showFixed = !showFixed">Abbonamenti</button>
+          </td>
+          <td class="num">−{{ money(plan.subscriptionsTotal) }}</td>
+        </tr>
+        <tr v-for="c in showFixed ? plan.subscriptions : []" :key="c.id" class="sub">
+          <td>{{ c.name }}</td><td class="num">{{ money(c.quota) }}</td>
+        </tr>
+        <tr class="total"><td>Disponibile per le variabili</td><td class="num">{{ money(plan.available) }}</td></tr>
+        <tr><td>Spese variabili</td><td class="num">−{{ money(plan.variableSpent) }}</td></tr>
+        <tr class="total" :class="{ neg: plan.remaining < 0 }"><td>Resta</td><td class="num">{{ money(plan.remaining) }}</td></tr>
       </tbody>
     </table>
 
-    <template v-if="incomes.length">
-      <h2>Entrate</h2>
-      <table>
-        <tbody>
-          <tr v-for="r in incomes" :key="r.categoryId"><td>{{ r.name }}</td><td class="num">{{ money(r.amount) }}</td></tr>
-        </tbody>
-      </table>
-    </template>
-
-    <template v-if="pending.length">
-      <h2>Ricorrenze da registrare</h2>
-      <ul>
-        <li v-for="p in pending" :key="p.recurringId">{{ p.date }} · {{ p.label }} · {{ money(p.amount) }}</li>
-      </ul>
-    </template>
-
-    <template v-if="bankAccounts.length">
-      <h2>Saldi dei conti</h2>
-      <table>
-        <tbody>
-          <tr v-for="a in bankAccounts" :key="a.id"><td>{{ a.name }}</td><td class="num">{{ formatAmount(a.balance, a.currency) }}</td></tr>
-        </tbody>
-      </table>
-    </template>
+    <h2>Dove vanno le spese variabili</h2>
+    <p class="muted small">Tocca una riga per scendere: gruppo → categoria → esercente → movimenti.</p>
+    <ul class="drill-list root">
+      <DrillNode v-for="g in tree" :key="g.key" :node="g" :currency="currency" :share="g.total / maxGroup" />
+    </ul>
+    <p v-if="!tree.length" class="muted">Nessuna spesa variabile in questo mese.</p>
   </section>
 </template>

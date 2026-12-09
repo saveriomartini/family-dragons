@@ -96,6 +96,8 @@ export function validateRulesFile(json) {
   for (const r of json.signedRules ?? []) refs.push(r.incomeCategoryId, r.expenseCategoryId)
   for (const k of ['keywordRules', 'kindRules', 'sectorRules']) for (const r of json[k] ?? []) refs.push(r.categoryId)
   for (const id of refs) if (id != null && !ids.has(id)) errors.push(`Regola verso una categoria inesistente: ${id}`)
+  for (const id of json.incomeCategoryIds ?? []) if (!ids.has(id)) errors.push(`Entrata inesistente: ${id}`)
+  if (json.commitments != null && !Array.isArray(json.commitments)) errors.push('Voci ricorrenti non valide')
   return errors
 }
 
@@ -106,18 +108,36 @@ export function validateRulesFile(json) {
 export function loadRules(data, json) {
   const errors = validateRulesFile(json)
   if (errors.length) throw new Error(errors.join('\n'))
+  // Le categorie del file aggiornano nome, tipo e gruppo di quelle con lo stesso id.
+  const fromFile = new Map(json.categories.map((c) => [c.id, c]))
   const existing = new Set(data.categories.map((c) => c.id))
+  const updated = data.categories.map((c) => {
+    const f = fromFile.get(c.id)
+    return f ? { ...c, name: f.name, kind: f.kind, ...(f.group ? { group: f.group } : {}) } : c
+  })
   const added = json.categories
     .filter((c) => !existing.has(c.id))
     .map((c) => ({ id: c.id, name: c.name, kind: c.kind, ...(c.group ? { group: c.group } : {}) }))
   const { merchantRules = [], signedRules = [], keywordRules = [], kindRules = [], sectorRules = [] } = json
+  // Voci ricorrenti: quelle del file sostituiscono quelle con lo stesso id; le decisioni
+  // prese nell'app (decision) restano se il file non le specifica.
+  let commitments = data.commitments ?? []
+  if (Array.isArray(json.commitments)) {
+    const byId = new Map(commitments.map((c) => [c.id, c]))
+    for (const c of json.commitments) byId.set(c.id, { ...c, decision: c.decision ?? byId.get(c.id)?.decision ?? null })
+    commitments = [...byId.values()]
+  }
+  const settings = json.incomeCategoryIds ? { ...(data.settings ?? {}), incomeCategoryIds: json.incomeCategoryIds } : data.settings
   return {
     data: {
       ...data,
-      categories: [...data.categories, ...added],
-      categoryRules: { merchantRules, signedRules, keywordRules, kindRules, sectorRules }
+      categories: [...updated, ...added],
+      categoryRules: { merchantRules, signedRules, keywordRules, kindRules, sectorRules },
+      ...(commitments.length ? { commitments } : {}),
+      ...(settings ? { settings } : {})
     },
-    addedCategories: added.length
+    addedCategories: added.length,
+    commitments: json.commitments?.length ?? 0
   }
 }
 

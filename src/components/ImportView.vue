@@ -34,7 +34,7 @@ async function onRules(event) {
     const loaded = loadRules(props.data, json)
     const { data, changed } = reapplyRules(loaded.data)
     emit('save', data)
-    message.value = `Regole caricate: ${loaded.addedCategories} categorie nuove, ${changed} movimenti ricategorizzati.`
+    message.value = `Configurazione caricata: ${loaded.addedCategories} categorie nuove, ${loaded.commitments} voci ricorrenti, ${changed} movimenti ricategorizzati.`
   } catch (e) {
     message.value = `Regole non caricate: ${e.message}`
   }
@@ -87,13 +87,13 @@ const warn = (f) => f.balanceErrors > 0 || f.truncated || f.totalsMatch === fals
 
 <template>
   <section>
-    <h2>1. Regole di categoria</h2>
+    <h2>1. Configurazione personale</h2>
     <p class="muted">
-      {{ ruleCount ? `${ruleCount} regole caricate.` : 'Nessuna regola caricata: i movimenti importati resteranno senza categoria.' }}
-      Il file regole.json resta nel browser e nel backup cifrato, mai nel repository.
+      {{ ruleCount ? `${ruleCount} regole e ${(data.commitments ?? []).length} voci ricorrenti caricate.` : 'Nessuna configurazione: i movimenti resteranno senza categoria e non ci saranno spese fisse.' }}
+      Il file (categorie, regole, spese fisse, abbonamenti) resta nel browser e nel backup cifrato, mai nel repository.
     </p>
     <label class="btn secondary">
-      Carica regole.json
+      Carica configurazione (.json)
       <input name="rules-file" type="file" accept=".json,application/json" hidden @change="onRules">
     </label>
 
@@ -112,21 +112,23 @@ const warn = (f) => f.balanceErrors > 0 || f.truncated || f.totalsMatch === fals
 
     <template v-if="preview">
       <h2>Anteprima</h2>
-      <table>
-        <thead>
-          <tr><th>File</th><th>Conto</th><th class="num">Righe</th><th class="num">Nuove</th><th class="num">Già presenti</th><th>Controlli</th></tr>
-        </thead>
-        <tbody>
-          <tr v-for="f in preview.report.files" :key="f.fileName">
-            <td>{{ f.fileName }}</td>
-            <td>{{ f.label }}</td>
-            <td class="num">{{ f.rows }}</td>
-            <td class="num">{{ f.added }}</td>
-            <td class="num">{{ f.duplicates }}</td>
-            <td :class="warn(f) ? 'neg' : 'muted'">{{ checks(f) }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>File</th><th>Conto</th><th class="num">Righe</th><th class="num">Nuove</th><th class="num">Già presenti</th><th>Controlli</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="f in preview.report.files" :key="f.fileName">
+              <td>{{ f.fileName }}</td>
+              <td>{{ f.label }}</td>
+              <td class="num">{{ f.rows }}</td>
+              <td class="num">{{ f.added }}</td>
+              <td class="num">{{ f.duplicates }}</td>
+              <td :class="warn(f) ? 'neg' : 'muted'">{{ checks(f) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
       <div class="cards">
         <div class="card"><div class="label">Righe nuove</div><div class="value">{{ preview.report.added }}</div></div>
