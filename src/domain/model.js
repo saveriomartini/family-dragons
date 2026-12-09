@@ -5,18 +5,31 @@
 //   schemaVersion: 1,
 //   baseCurrency: 'CHF' | 'EUR',          // valuta in cui si leggono budget e totali
 //   members:       [{ id, name }],
-//   accounts:      [{ id, name, type, currency, ownerIds: [memberId], openingBalance }],
-//   categories:    [{ id, name, kind: 'expense' | 'income' }],
+//   accounts:      [{ id, name, type, currency, ownerIds: [memberId], openingBalance,
+//                     bankRef? }],                // IBAN o numero del conto carta, per l'import
+//   categories:    [{ id, name, kind: 'expense' | 'income', group? }],
 //   transactions:  [{ id, kind, date, accountId, amount, categoryId?, toAccountId?, toAmount?,
-//                     note?, memberId?, recurringId? }],
+//                     note?, memberId?, recurringId?,
+//                     externalId?, toExternalId?,  // chiavi della banca, per la deduplica
+//                     merchant?, merchantKey?, bankKind?, description?, sector?, pending?,
+//                     categorySource?: 'rule' | 'manual', transferType?: 'card-payment' }],
 //   budgets:       [{ categoryId, month: 'YYYY-MM' | null, amount }],   // month null = ogni mese
 //   recurring:     [{ id, label, kind, accountId, categoryId, amount, frequency: 'monthly' | 'yearly',
 //                     dayOfMonth, monthOfYear?, startMonth, endMonth? }],
-//   exchangeRates: [{ month: 'YYYY-MM', currency, rate }]               // 1 unità = rate in base
+//   exchangeRates: [{ month: 'YYYY-MM', currency, rate }],              // 1 unità = rate in base
+//   categoryRules: null | { merchantRules, signedRules, keywordRules, kindRules, sectorRules }
 // }
 //
 // Importi interi in centesimi e sempre positivi: il segno lo dà `kind`.
 // Un conto cointestato ha più ownerIds.
+//
+// Categorie: un'entrata su una categoria di spesa è un rimborso (riduce lo speso),
+// un'uscita su una categoria di entrata riduce quell'entrata. Per questo il tipo
+// della categoria non deve coincidere con il tipo del movimento.
+//
+// Giroconti: un lato può essere null quando il conto dall'altra parte non è
+// ancora stato importato (es. pagamento della carta prima dell'export della carta).
+// Il giroconto resta comunque escluso da entrate e uscite.
 
 import { isCurrency } from './money.js'
 import { isDay, isMonth } from './dates.js'
@@ -36,7 +49,8 @@ export function emptyData(baseCurrency = 'CHF') {
     transactions: [],
     budgets: [],
     recurring: [],
-    exchangeRates: []
+    exchangeRates: [],
+    categoryRules: null
   }
 }
 
@@ -55,6 +69,8 @@ export function validateData(data) {
   if (!data || typeof data !== 'object') return ['Documento mancante o non valido']
   if (data.schemaVersion !== SCHEMA_VERSION) errors.push(`schemaVersion ${data.schemaVersion} non supportata`)
   if (!isCurrency(data.baseCurrency)) errors.push(`Valuta di base non supportata: ${data.baseCurrency}`)
+
+  if (data.categoryRules != null && typeof data.categoryRules !== 'object') errors.push('Regole di categoria non valide')
 
   const lists = ['members', 'accounts', 'categories', 'transactions', 'budgets', 'recurring', 'exchangeRates']
   for (const key of lists) {
@@ -88,27 +104,44 @@ export function validateData(data) {
     if (!['expense', 'income'].includes(c.kind)) errors.push(`Categoria ${c.id}: tipo non valido`)
   }
 
-  const checkCategory = (where, categoryId, kind) => {
+  const checkCategory = (where, categoryId) => {
     if (categoryId == null) return
-    const c = categories.get(categoryId)
-    if (!c) errors.push(`${where}: categoria sconosciuta ${categoryId}`)
-    else if (c.kind !== kind) errors.push(`${where}: categoria di tipo ${c.kind} su movimento ${kind}`)
+    if (!categories.has(categoryId)) errors.push(`${where}: categoria sconosciuta ${categoryId}`)
+  }
+
+  const externalIds = new Set()
+  const checkExternal = (where, value) => {
+    if (value == null) return
+    if (typeof value !== 'string' || !value) errors.push(`${where}: chiave esterna non valida`)
+    else if (externalIds.has(value)) errors.push(`${where}: chiave esterna duplicata ${value}`)
+    externalIds.add(value)
+  }
+
+  const bankRefs = new Set()
+  for (const a of data.accounts) {
+    if (a.bankRef == null) continue
+    if (bankRefs.has(a.bankRef)) errors.push(`Conto ${a.id}: riferimento bancario duplicato`)
+    bankRefs.add(a.bankRef)
   }
 
   for (const t of data.transactions) {
     const where = `Movimento ${t.id}`
     if (!TRANSACTION_KINDS.includes(t.kind)) errors.push(`${where}: tipo non valido`)
     if (!isDay(t.date)) errors.push(`${where}: data non valida`)
-    if (!accounts.has(t.accountId)) errors.push(`${where}: conto sconosciuto`)
+    if (t.kind !== 'transfer' && !accounts.has(t.accountId)) errors.push(`${where}: conto sconosciuto`)
     if (!positiveCents(t.amount)) errors.push(`${where}: importo deve essere un intero positivo in centesimi`)
     if (t.memberId != null && !members.has(t.memberId)) errors.push(`${where}: membro sconosciuto`)
+    checkExternal(where, t.externalId)
+    checkExternal(where, t.toExternalId)
     if (t.kind === 'transfer') {
-      if (!accounts.has(t.toAccountId)) errors.push(`${where}: conto di destinazione sconosciuto`)
-      if (t.toAccountId === t.accountId) errors.push(`${where}: giroconto sullo stesso conto`)
+      if (t.accountId == null && t.toAccountId == null) errors.push(`${where}: giroconto senza conti`)
+      if (t.accountId != null && !accounts.has(t.accountId)) errors.push(`${where}: conto sconosciuto`)
+      if (t.toAccountId != null && !accounts.has(t.toAccountId)) errors.push(`${where}: conto di destinazione sconosciuto`)
+      if (t.accountId != null && t.toAccountId === t.accountId) errors.push(`${where}: giroconto sullo stesso conto`)
       if (t.toAmount != null && !positiveCents(t.toAmount)) errors.push(`${where}: importo di destinazione non valido`)
       if (t.categoryId != null) errors.push(`${where}: un giroconto non ha categoria`)
     } else {
-      checkCategory(where, t.categoryId, t.kind)
+      checkCategory(where, t.categoryId)
     }
   }
 
@@ -122,7 +155,7 @@ export function validateData(data) {
     const where = `Ricorrenza ${r.id}`
     if (!['expense', 'income'].includes(r.kind)) errors.push(`${where}: tipo non valido`)
     if (!accounts.has(r.accountId)) errors.push(`${where}: conto sconosciuto`)
-    checkCategory(where, r.categoryId, r.kind)
+    checkCategory(where, r.categoryId)
     if (!positiveCents(r.amount)) errors.push(`${where}: importo non valido`)
     if (!FREQUENCIES.includes(r.frequency)) errors.push(`${where}: frequenza non valida`)
     if (!(r.dayOfMonth >= 1 && r.dayOfMonth <= 31)) errors.push(`${where}: giorno del mese non valido`)

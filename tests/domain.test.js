@@ -20,7 +20,27 @@ describe('validateData', () => {
     const errors = validateData(d)
     expect(errors.some((e) => e.includes('conto sconosciuto'))).toBe(true)
     expect(errors.some((e) => e.includes('intero positivo'))).toBe(true)
-    expect(errors.some((e) => e.includes('categoria di tipo income'))).toBe(true)
+  })
+
+  it('accetta un rimborso: entrata su una categoria di spesa', () => {
+    const d = fresh()
+    d.transactions.push({ id: 'refund', kind: 'income', date: `${MONTH}-20`, accountId: 'a_joint', amount: 2000, categoryId: 'c_pets' })
+    expect(validateData(d)).toEqual([])
+  })
+
+  it('accetta un giroconto con un lato ancora sconosciuto, ma non senza conti', () => {
+    const d = fresh()
+    d.transactions.push({ id: 'half', kind: 'transfer', date: `${MONTH}-20`, accountId: 'a_joint', toAccountId: null, amount: 5000 })
+    expect(validateData(d)).toEqual([])
+    d.transactions.push({ id: 'none', kind: 'transfer', date: `${MONTH}-20`, accountId: null, toAccountId: null, amount: 5000 })
+    expect(validateData(d)).toContain('Movimento none: giroconto senza conti')
+  })
+
+  it('rifiuta chiavi esterne duplicate', () => {
+    const d = fresh()
+    d.transactions[0].externalId = 'X1'
+    d.transactions[1].externalId = 'X1'
+    expect(validateData(d)).toContain('Movimento t2: chiave esterna duplicata X1')
   })
 
   it('richiede almeno un intestatario esistente per conto', () => {
@@ -79,6 +99,23 @@ describe('budget mensile', () => {
     expect(r.expense).toBe(180000 + 14735 + 21890 + 4230 + 8800 + 9500 + 3990)
     expect(r.income).toBe(0)
     expect(r.missingRates).toEqual([])
+  })
+
+  it('un rimborso riduce lo speso della sua categoria', () => {
+    const d = fresh()
+    d.transactions.push({ id: 'refund', kind: 'income', date: `${MONTH}-20`, accountId: 'a_joint', amount: 2000, categoryId: 'c_pets' })
+    const r = monthlyReport(d, MONTH)
+    expect(r.rows.find((x) => x.categoryId === 'c_pets').spent).toBe(9500 - 2000)
+    expect(r.income).toBe(0)
+  })
+
+  it('un\'uscita su una categoria di entrata la riduce', () => {
+    const d = fresh()
+    d.transactions.push({ id: 'in', kind: 'income', date: `${MONTH}-25`, accountId: 'a_joint', amount: 520000, categoryId: 'c_salary' })
+    d.transactions.push({ id: 'back', kind: 'expense', date: `${MONTH}-26`, accountId: 'a_joint', amount: 20000, categoryId: 'c_salary' })
+    const r = monthlyReport(d, MONTH)
+    expect(r.incomeRows.find((x) => x.categoryId === 'c_salary').amount).toBe(500000)
+    expect(r.income).toBe(500000)
   })
 
   it('le entrate non compaiono tra le righe di spesa', () => {

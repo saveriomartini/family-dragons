@@ -24,13 +24,23 @@ e pull request; pubblica su Pages solo da `main`.
 nomi, importi, IBAN, estratti conto, export. `src/data/demo.js` contiene solo
 dati inventati e `.gitignore` esclude export, CSV e XML.
 
-- v1: i dati vivono nel `localStorage` del browser di chi usa l'app.
+- I dati vivono nell'IndexedDB del browser di chi usa l'app (il vecchio
+  `localStorage` viene migrato automaticamente al primo avvio).
 - Backup e condivisione: export JSON **cifrato** con passphrase
   (AES-GCM 256, chiave PBKDF2-SHA256). Senza passphrase il file è illeggibile;
   se la passphrase si perde, il file non è recuperabile.
 - Più avanti: un backend. Tutta l'app passa da `src/data/repository.js`
   (`load` / `save` / `clear`, asincroni): basterà un `createApiRepository` con
   lo stesso contratto, senza toccare dominio e UI.
+
+## Import degli export UBS
+
+Scheda **Importa**: si caricano una volta le regole (`regole.json`, un file di dati
+personale che non va nel repository) e poi, ogni settimana, i CSV esportati
+dall'e-banking UBS: conto comune, conto mutuo e l'export delle carte. L'anteprima
+mostra per ogni file righe nuove, righe già presenti e i controlli (saldi riga per
+riga per i conti, totali UBS per le carte, export troncato a 1000 righe); poi si
+conferma.
 
 ## Struttura
 
@@ -42,8 +52,14 @@ src/domain/     logica pura, senza Vue né browser — testata in tests/
   balances.js     saldi dei conti (giroconti inclusi, anche tra valute)
   budget.js       budget vs speso per categoria, nella valuta di base
   recurring.js    ricorrenze mensili/annuali e quelle ancora da registrare
+  rules.js        motore delle regole di categoria (le regole sono dati dell'utente)
+  importer.js     deduplica, giroconti, categorizzazione delle righe importate
+src/import/
+  text.js         decodifica UTF-8 / Windows-1252 e CSV con ";"
+  ubs.js          parser degli export UBS (conto e carte)
+src/components/   schermate Mese, Importa, Dati
 src/data/
-  repository.js   persistenza (localStorage oggi, API domani)
+  repository.js   persistenza (IndexedDB oggi, API domani)
   encrypted-export.js  export/import cifrato
   demo.js         dati di esempio inventati
 ```
@@ -61,11 +77,17 @@ src/data/
 | D07 | Budget per categoria: standard (`month: null`) + eccezione per mese | Si imposta una volta, si ritocca solo dove serve |
 | D08 | Ricorrenze collegate ai movimenti con `recurringId`; il 31 diventa l'ultimo giorno del mese | Si vede cosa è già pagato e cosa manca |
 | D09 | Un unico documento JSON validato a ogni salvataggio e import | Semplice da esportare, cifrare e migrare verso un backend |
+| D10 | I parser UBS leggono le colonne per posizione, non per nome | L'intestazione cambia con la lingua dell'e-banking (EN, FR, DE, IT) |
+| D11 | Deduplica: conto + n° di transazione per i conti; per le carte conto carta + data + testo + importo + direzione + numero di occorrenza | Le carte non hanno n° di transazione e possono avere righe identiche legittime nello stesso giorno |
+| D12 | Giroconti: stesso n° di transazione su due conti propri; IBAN proprio come controparte; pagamento carta ↔ accredito carta (stesso importo, ±5 giorni). Un lato può restare aperto fino al prossimo import | UBS usa lo stesso n° sui due lati; gli export arrivano in momenti diversi |
+| D13 | Le categorie sono nette: un'entrata su una categoria di spesa è un rimborso | Rimborsi della cassa malati, amici che restituiscono la loro parte |
+| D14 | Le regole di categoria sono dati (salvati e cifrati con il resto), il repository contiene solo il motore | Le regole rivelano esercenti, medici, datori di lavoro: il repository è pubblico |
+| D15 | Persistenza su IndexedDB, con ripiego su localStorage | Due anni di movimenti occupano ~2 MB, vicino al limite di ~5 MB del localStorage |
 
 ## Prossimi passi
 
-1. Schermata Movimenti: lista del mese e inserimento rapido
-2. Schermata Budget: modifica dei budget per categoria
-3. Conti, categorie, membri, ricorrenze (impostazioni)
-4. Export/import cifrato nell'interfaccia
+1. Lista dei movimenti del mese, con cambio di categoria a mano
+2. Budget per categoria (partendo dalle medie dello storico)
+3. Mutuo come accantonamento mensile (la rata è trimestrale)
+4. Nomi dei conti e membri modificabili
 5. Backend con accesso separato per i due membri

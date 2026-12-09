@@ -19,20 +19,27 @@ export function toBase(data, t, accountsById) {
   return rate == null ? null : convert(t.amount, rate)
 }
 
+/** Importo con segno nella valuta di base: positivo = entra, negativo = esce. */
+function signed(t, amount) {
+  return t.kind === 'income' ? amount : -amount
+}
+
 /**
  * Rapporto del mese.
- * - rows: una riga per categoria di spesa, con budget, speso, rimanente, quota usata
- * - uncategorized: spese senza categoria
+ * - rows: una riga per categoria di spesa: budget, speso netto (i rimborsi lo riducono),
+ *   rimanente, quota usata
+ * - incomeRows: una riga per categoria di entrata, al netto
+ * - uncategorized: uscite nette senza categoria
  * - income / expense: totali del mese (i giroconti sono esclusi: non sono né entrate né uscite)
  * - missingRates: valute per cui manca un tasso di cambio (quei movimenti non sono conteggiati)
  */
 export function monthlyReport(data, month) {
   const accountsById = new Map(data.accounts.map((a) => [a.id, a]))
-  const spent = new Map()
+  const categoriesById = new Map(data.categories.map((c) => [c.id, c]))
+  const net = new Map()
   const missingRates = new Set()
-  let income = 0
-  let expense = 0
-  let uncategorized = 0
+  let uncategorizedIn = 0
+  let uncategorizedOut = 0
 
   for (const t of data.transactions) {
     if (monthOf(t.date) !== month || t.kind === 'transfer') continue
@@ -41,12 +48,12 @@ export function monthlyReport(data, month) {
       missingRates.add(accountsById.get(t.accountId).currency)
       continue
     }
-    if (t.kind === 'income') {
-      income += amount
+    const value = signed(t, amount)
+    if (t.categoryId == null || !categoriesById.has(t.categoryId)) {
+      if (value > 0) uncategorizedIn += value
+      else uncategorizedOut -= value
     } else {
-      expense += amount
-      if (t.categoryId == null) uncategorized += amount
-      else spent.set(t.categoryId, (spent.get(t.categoryId) ?? 0) + amount)
+      net.set(t.categoryId, (net.get(t.categoryId) ?? 0) + value)
     }
   }
 
@@ -54,25 +61,34 @@ export function monthlyReport(data, month) {
     .filter((c) => c.kind === 'expense')
     .map((c) => {
       const budget = budgetFor(data, c.id, month)
-      const s = spent.get(c.id) ?? 0
+      const spent = -(net.get(c.id) ?? 0) || 0
       return {
         categoryId: c.id,
         name: c.name,
+        group: c.group ?? null,
         budget,
-        spent: s,
-        remaining: budget == null ? null : budget - s,
-        usage: budget ? s / budget : null,
-        over: budget != null && s > budget
+        spent,
+        remaining: budget == null ? null : budget - spent,
+        usage: budget ? spent / budget : null,
+        over: budget != null && spent > budget
       }
     })
 
+  const incomeRows = data.categories
+    .filter((c) => c.kind === 'income')
+    .map((c) => ({ categoryId: c.id, name: c.name, group: c.group ?? null, amount: net.get(c.id) ?? 0 }))
+
+  const income = incomeRows.reduce((s, r) => s + r.amount, 0) + uncategorizedIn
+  const expense = rows.reduce((s, r) => s + r.spent, 0) + uncategorizedOut
   const budgetTotal = rows.reduce((sum, r) => sum + (r.budget ?? 0), 0)
 
   return {
     month,
     currency: data.baseCurrency,
     rows,
-    uncategorized,
+    incomeRows,
+    uncategorized: uncategorizedOut,
+    uncategorizedIncome: uncategorizedIn,
     income,
     expense,
     net: income - expense,

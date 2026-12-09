@@ -1,6 +1,6 @@
 // Export / import cifrato con passphrase (Web Crypto API, nessuna dipendenza).
 // AES-GCM 256 bit, chiave derivata con PBKDF2-SHA256. Il file esportato si può
-// tenere su un cloud o inviare a Valentina: senza passphrase è illeggibile.
+// tenere su un cloud o passare all'altro dispositivo: senza passphrase è illeggibile.
 // Se si perde la passphrase, il file NON è recuperabile.
 
 import { validateData } from '../domain/model.js'

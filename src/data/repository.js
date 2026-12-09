@@ -5,7 +5,8 @@
 //   save(data): Promise<void>     → rifiuta dati non validi
 //   clear(): Promise<void>
 //
-// v1: createLocalRepository (localStorage del browser).
+// Nel browser: createBrowserRepository (IndexedDB: spazio ampio, adatto ad anni di movimenti).
+// createLocalRepository (localStorage, ~5 MB) resta per i test e come ripiego.
 // Più avanti: createApiRepository con lo stesso contratto; la UI non cambia.
 
 import { emptyData, validateData } from '../domain/model.js'
@@ -48,5 +49,63 @@ export class InvalidDataError extends Error {
     super(`Dati non validi:\n- ${errors.join('\n- ')}`)
     this.name = 'InvalidDataError'
     this.errors = errors
+  }
+}
+
+const DB_NAME = 'family-dragons'
+const STORE = 'documents'
+const DOC_KEY = 'family'
+
+function openDb(indexedDB) {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1)
+    req.onupgradeneeded = () => req.result.createObjectStore(STORE)
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+}
+
+function run(db, mode, fn) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, mode)
+    const req = fn(tx.objectStore(STORE))
+    tx.oncomplete = () => resolve(req?.result)
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error)
+  })
+}
+
+/**
+ * Repository su IndexedDB. Al primo avvio sposta qui i dati eventualmente salvati
+ * nel localStorage dalla versione precedente. Senza IndexedDB ripiega sul localStorage.
+ */
+export function createBrowserRepository({ indexedDB = globalThis.indexedDB, storage = globalThis.localStorage } = {}) {
+  if (!indexedDB) return createLocalRepository(storage)
+  const legacy = createLocalRepository(storage)
+  let dbPromise = null
+  const db = () => (dbPromise ??= openDb(indexedDB))
+
+  return {
+    async load() {
+      let data = await run(await db(), 'readonly', (s) => s.get(DOC_KEY))
+      if (data == null && storage?.getItem(STORAGE_KEY) != null) {
+        data = await legacy.load()
+        await this.save(data)
+        await legacy.clear()
+      }
+      if (data == null) return emptyData()
+      const errors = validateData(data)
+      if (errors.length) throw new InvalidDataError(errors)
+      return data
+    },
+    async save(data) {
+      const errors = validateData(data)
+      if (errors.length) throw new InvalidDataError(errors)
+      await run(await db(), 'readwrite', (s) => s.put(JSON.parse(JSON.stringify(data)), DOC_KEY))
+    },
+    async clear() {
+      await run(await db(), 'readwrite', (s) => s.delete(DOC_KEY))
+      await legacy.clear()
+    }
   }
 }

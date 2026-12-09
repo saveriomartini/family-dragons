@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createLocalRepository, createMemoryStorage, InvalidDataError } from '../src/data/repository.js'
+import { createBrowserRepository, createLocalRepository, createMemoryStorage, InvalidDataError, STORAGE_KEY } from '../src/data/repository.js'
 import { decryptExport, encryptExport } from '../src/data/encrypted-export.js'
 import { demoData } from '../src/data/demo.js'
 import { emptyData } from '../src/domain/model.js'
@@ -53,5 +53,36 @@ describe('export cifrato', () => {
     const a = await encryptExport(data, 'una passphrase lunga', fast)
     const b = await encryptExport(data, 'una passphrase lunga', fast)
     expect(a).not.toBe(b)
+  })
+})
+
+describe('repository IndexedDB', () => {
+  it('salva, ricarica e cancella', async () => {
+    const { IDBFactory } = await import('fake-indexeddb')
+    const repo = createBrowserRepository({ indexedDB: new IDBFactory(), storage: createMemoryStorage() })
+    expect(await repo.load()).toEqual(emptyData())
+    const data = demoData('2026-12')
+    await repo.save(data)
+    expect(await repo.load()).toEqual(data)
+    await repo.clear()
+    expect(await repo.load()).toEqual(emptyData())
+  })
+
+  it('sposta i dati dal localStorage al primo avvio', async () => {
+    const { IDBFactory } = await import('fake-indexeddb')
+    const storage = createMemoryStorage()
+    const data = demoData('2026-12')
+    await createLocalRepository(storage).save(data)
+    const repo = createBrowserRepository({ indexedDB: new IDBFactory(), storage })
+    expect(await repo.load()).toEqual(data)
+    expect(storage.getItem(STORAGE_KEY)).toBeNull()
+    expect(await repo.load()).toEqual(data)
+  })
+
+  it('senza IndexedDB ripiega sul localStorage', async () => {
+    const storage = createMemoryStorage()
+    const repo = createBrowserRepository({ indexedDB: null, storage })
+    await repo.save(demoData('2026-12'))
+    expect(storage.getItem(STORAGE_KEY)).not.toBeNull()
   })
 })
