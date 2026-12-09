@@ -1,0 +1,11 @@
+node_modules
+dist
+.DS_Store
+*.local
+
+# Mai versionare dati reali: export, backup, estratti conto.
+*.export.json
+backup/
+estratti/
+*.csv
+*.xml
