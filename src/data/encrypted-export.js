@@ -10,7 +10,16 @@ export const EXPORT_FORMAT = 'family-dragons/export'
 const ITERATIONS = 310000
 const subtle = () => globalThis.crypto.subtle
 
-const toB64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+// A blocchi: passare milioni di byte come argomenti a String.fromCharCode
+// supera il limite dello stack del browser (dati reali ~2 MB).
+function toB64(bytes) {
+  const u8 = new Uint8Array(bytes)
+  let binary = ''
+  for (let i = 0; i < u8.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000))
+  }
+  return btoa(binary)
+}
 const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 
 async function deriveKey(passphrase, salt, iterations) {

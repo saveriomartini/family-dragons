@@ -86,3 +86,17 @@ describe('repository IndexedDB', () => {
     expect(storage.getItem(STORAGE_KEY)).not.toBeNull()
   })
 })
+
+describe('export cifrato con molti dati', () => {
+  it('cifra e decifra un documento di diversi MB', async () => {
+    const data = demoData('2026-12')
+    const base = data.transactions[1]
+    for (let i = 0; i < 20000; i++) {
+      data.transactions.push({ ...base, id: `big${i}`, note: 'x'.repeat(100) })
+    }
+    const file = await encryptExport(data, 'una passphrase lunga', { iterations: 1000 })
+    expect(file.length).toBeGreaterThan(3_000_000)
+    const back = await decryptExport(file, 'una passphrase lunga')
+    expect(back.transactions).toHaveLength(data.transactions.length)
+  })
+})

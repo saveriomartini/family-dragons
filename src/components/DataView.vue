@@ -11,6 +11,12 @@ const emit = defineEmits(['save', 'clear'])
 
 const passphrase = ref('')
 const message = ref('')
+const pendingBackup = ref(null)
+
+const span = (d) => {
+  const dates = d.transactions.map((t) => t.date).sort()
+  return dates.length ? `dal ${dates[0]} al ${dates.at(-1)}` : 'nessun movimento'
+}
 
 async function exportBackup() {
   message.value = ''
@@ -33,12 +39,16 @@ async function importBackup(event) {
   event.target.value = ''
   if (!file) return
   try {
-    const data = await decryptExport(await file.text(), passphrase.value)
-    emit('save', data)
-    message.value = `Backup caricato: ${data.transactions.length} movimenti.`
+    pendingBackup.value = await decryptExport(await file.text(), passphrase.value)
   } catch (e) {
     message.value = e.message
   }
+}
+
+function confirmRestore() {
+  emit('save', pendingBackup.value)
+  message.value = `Backup ripristinato: ${pendingBackup.value.transactions.length} movimenti.`
+  pendingBackup.value = null
 }
 
 function loadDemo() {
@@ -59,12 +69,24 @@ function clearAll() {
       dispositivo: è cifrato con la passphrase (almeno 8 caratteri).
     </p>
     <div class="row-actions">
-      <input v-model="passphrase" type="password" placeholder="Passphrase" autocomplete="new-password">
+      <input id="backup-passphrase" v-model="passphrase" name="backup-passphrase" type="password" placeholder="Passphrase" autocomplete="new-password" aria-label="Passphrase del backup">
       <button type="button" class="btn" :disabled="passphrase.length < 8" @click="exportBackup">Scarica backup</button>
       <label class="btn secondary" :class="{ disabled: passphrase.length < 8 }">
         Carica backup
-        <input type="file" accept=".json" hidden :disabled="passphrase.length < 8" @change="importBackup">
+        <input name="backup-file" type="file" accept=".json" hidden :disabled="passphrase.length < 8" @change="importBackup">
       </label>
+    </div>
+
+    <div v-if="pendingBackup" class="alert">
+      <p>
+        Il backup contiene {{ pendingBackup.transactions.length }} movimenti ({{ span(pendingBackup) }}).
+        Ora in questo browser ce ne sono {{ data.transactions.length }} ({{ span(data) }}).
+        Ripristinando, i dati di questo browser vengono sostituiti.
+      </p>
+      <div class="row-actions">
+        <button type="button" class="btn" @click="confirmRestore">Sostituisci con il backup</button>
+        <button type="button" class="btn secondary" @click="pendingBackup = null">Annulla</button>
+      </div>
     </div>
 
     <h2>Altro</h2>

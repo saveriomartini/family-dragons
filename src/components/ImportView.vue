@@ -94,7 +94,7 @@ const warn = (f) => f.balanceErrors > 0 || f.truncated || f.totalsMatch === fals
     </p>
     <label class="btn secondary">
       Carica regole.json
-      <input type="file" accept=".json,application/json" hidden @change="onRules">
+      <input name="rules-file" type="file" accept=".json,application/json" hidden @change="onRules">
     </label>
 
     <h2>2. Export UBS</h2>
@@ -104,7 +104,7 @@ const warn = (f) => f.balanceErrors > 0 || f.truncated || f.totalsMatch === fals
     </p>
     <label class="btn">
       Scegli i file CSV
-      <input type="file" accept=".csv,text/csv" multiple hidden @change="onFiles">
+      <input name="ubs-files" type="file" accept=".csv,text/csv" multiple hidden @change="onFiles">
     </label>
     <span v-if="busy" class="muted"> Lettura in corso…</span>
 
