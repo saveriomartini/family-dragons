@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest'
+import { demoBundle } from '../src/data/demo.js'
+import {
+  annualTotal, calendar, cascadeFor, decisionOf, drilldown, fixedFor, months, pace, periodMovements,
+  planFor, subscriptionTree, upcomingRenewals, validateBundle, variableFor
+} from '../src/domain/view.js'
+
+const TODAY = '2026-12-12'
+const b = demoBundle(TODAY)
+
+describe('pacchetto', () => {
+  it('il pacchetto di esempio è valido', () => {
+    expect(validateBundle(b)).toEqual([])
+    expect(validateBundle({ meta: { schema: 99 } })).toContain('Versione del pacchetto non supportata: 99')
+  })
+
+  it('mesi e piano', () => {
+    expect(months(b)).toEqual(['2026-10', '2026-11', '2026-12'])
+    const p = planFor(b, '2026-11')
+    expect(p.disponibile).toBe(p.entrate_usate - p.fisse - p.abbonamenti)
+    expect(p.resta).toBe(p.disponibile - p.variabili)
+    expect(planFor(b, '2020-01')).toBeNull()
+  })
+})
+
+describe('cascata', () => {
+  it('livelli in ordine, FC a parte', () => {
+    const c = cascadeFor(b, '2026-11')
+    expect(c.levels.map((l) => l.priorita)).toEqual(['P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8'])
+    expect(c.outside.priorita).toBe('FC')
+    expect(c.firstUncovered).toBeNull()
+  })
+
+  it('primo livello scoperto', () => {
+    const tight = structuredClone(b)
+    for (const r of tight.cascata) if (r.mese_key === '2026-11-01' && r.ordine >= 6 && r.priorita !== 'FC') r.coperto = false
+    expect(cascadeFor(tight, '2026-11').firstUncovered.priorita).toBe('P6')
+  })
+})
+
+describe('spese del mese', () => {
+  it('variabili e zoom netto dei rimborsi', () => {
+    const v = variableFor(b, '2026-11')
+    expect(v.every((m) => m.natura === 'variabile' && m.data.startsWith('2026-11'))).toBe(true)
+    const tree = drilldown(b, v)
+    const cibo = tree.find((g) => g.label === 'Cibo')
+    const spesa = cibo.children.find((c) => c.key === 'spesa')
+    expect(spesa.total).toBe(8450 + 6120 + 1280 - 1250)
+    expect(tree.reduce((s, g) => s + g.total, 0)).toBe(planFor(b, '2026-11').variabili)
+    expect(tree[0].total).toBeGreaterThanOrEqual(tree[tree.length - 1].total)
+  })
+
+  it('voci fisse del mese senza i contenitori', () => {
+    const f = fixedFor(b, '2026-11')
+    expect(f.mandatory.map((v) => v.id)).toEqual(['mutuo', 'cassa-malati'])
+    expect(f.subscriptions.map((v) => v.id)).toEqual(['telecom', 'video', 'musica'])
+  })
+
+  it('ritmo solo per il mese in corso', () => {
+    expect(pace(b, '2026-12', TODAY)).toMatchObject({ daysLeft: 20 })
+    expect(pace(b, '2026-11', TODAY)).toBeNull()
+  })
+
+  it('periodo per esplorare: niente entrate', () => {
+    const all = periodMovements(b, '2026-12', 3)
+    expect(all.some((m) => m.natura === 'entrata')).toBe(false)
+    expect(periodMovements(b, '2026-12', 1, { natura: 'obbligatoria' }).every((m) => m.natura === 'obbligatoria')).toBe(true)
+  })
+})
+
+describe('abbonamenti e scadenze', () => {
+  it('albero con i figli dentro il contenitore', () => {
+    const t = subscriptionTree(b)
+    const telecom = t.find((v) => v.id === 'telecom')
+    expect(telecom.children.map((v) => v.id)).toEqual(['telecom-tv'])
+    expect(t.some((v) => v.id === 'telecom-tv')).toBe(false)
+    expect(annualTotal(t)).toBe((15000 + 1300 + 1900) * 12)
+  })
+
+  it('decisione: quella in attesa vince su quella del pacchetto', () => {
+    const musica = b.voci.find((v) => v.id === 'musica')
+    expect(decisionOf(musica, {})).toBe('da valutare')
+    expect(decisionOf(musica, { musica: { decisione: 'da disdire' } })).toBe('da disdire')
+    expect(decisionOf(musica, { musica: { decisione: null } })).toBeNull()
+  })
+
+  it('rinnovi con data entro cui disdire', () => {
+    const [r] = upcomingRenewals(b, TODAY)
+    expect(r.date).toBe('2027-01-15')
+    expect(r.deadline).toBe('2026-12-16')
+    const past = structuredClone(b)
+    past.rinnovi[0].data = '2025-03-01'
+    expect(upcomingRenewals(past, TODAY)[0].date).toBe('2027-03-01')
+  })
+})
+
+describe('calendario', () => {
+  it('saldo, prossimi addebiti e punto più basso', () => {
+    const c = calendar(b)
+    expect(c.balance.amount).toBe(245000)
+    expect(c.upcoming.every((r) => !r.pagato && r.data_prevista >= c.balance.at)).toBe(true)
+    expect(c.missing.every((r) => r.data_prevista < c.balance.at)).toBe(true)
+    expect(c.lowest.saldo_previsto_dopo).toBe(Math.min(...c.upcoming.map((r) => r.saldo_previsto_dopo)))
+  })
+})

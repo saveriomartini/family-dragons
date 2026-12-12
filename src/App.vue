@@ -1,39 +1,58 @@
 <script setup>
 import { onMounted, ref } from 'vue'
-import { createBrowserRepository } from './data/repository.js'
+import { createStore } from './data/store.js'
+import { demoBundle } from './data/demo.js'
+import { reconcile, setDecision } from './data/decisions.js'
 import MonthView from './components/MonthView.vue'
+import CalendarView from './components/CalendarView.vue'
 import SubscriptionsView from './components/SubscriptionsView.vue'
 import DeadlinesView from './components/DeadlinesView.vue'
-import ImportView from './components/ImportView.vue'
+import ExploreView from './components/ExploreView.vue'
 import DataView from './components/DataView.vue'
 
-const repo = createBrowserRepository()
-const data = ref(null)
+const store = createStore()
+const bundle = ref(null)
+const pending = ref({})
 const tab = ref('month')
 const error = ref('')
+const today = new Date().toISOString().slice(0, 10)
+
+const TABS = [
+  ['month', 'Questo mese'], ['calendar', 'Calendario'], ['subs', 'Abbonamenti'],
+  ['deadlines', 'Scadenze'], ['explore', 'Esplora'], ['data', 'Dati']
+]
 
 onMounted(async () => {
   try {
-    data.value = await repo.load()
-    if (!data.value.transactions.length) tab.value = 'import'
+    bundle.value = await store.get('bundle')
+    pending.value = (await store.get('decisioni')) ?? {}
+    // I dati della versione precedente dell'app (import dei CSV) non servono più.
+    await store.del('family')
+    globalThis.localStorage?.removeItem('family-dragons:v1')
+    if (!bundle.value) tab.value = 'data'
   } catch (e) {
     error.value = e.message
   }
 })
 
-async function save(next) {
-  try {
-    await repo.save(JSON.parse(JSON.stringify(next)))
-    data.value = next
-    error.value = ''
-  } catch (e) {
-    error.value = e.message
-  }
+async function loaded(b) {
+  bundle.value = b
+  pending.value = reconcile(pending.value, b.voci)
+  await store.set('bundle', b)
+  await store.set('decisioni', pending.value)
+  tab.value = 'month'
+}
+
+async function decide(voce, decisione) {
+  pending.value = setDecision(pending.value, voce, decisione)
+  await store.set('decisioni', pending.value)
 }
 
 async function clear() {
-  await repo.clear()
-  data.value = await repo.load()
+  await store.del('bundle')
+  await store.del('decisioni')
+  bundle.value = null
+  pending.value = {}
 }
 </script>
 
@@ -41,21 +60,26 @@ async function clear() {
   <main class="page">
     <h1>Family Dragons</h1>
     <nav class="tabs">
-      <button type="button" :class="{ active: tab === 'month' }" @click="tab = 'month'">Questo mese</button>
-      <button type="button" :class="{ active: tab === 'subs' }" @click="tab = 'subs'">Abbonamenti</button>
-      <button type="button" :class="{ active: tab === 'deadlines' }" @click="tab = 'deadlines'">Scadenze</button>
-      <button type="button" :class="{ active: tab === 'import' }" @click="tab = 'import'">Importa</button>
-      <button type="button" :class="{ active: tab === 'data' }" @click="tab = 'data'">Dati</button>
+      <button
+        v-for="[id, label] in TABS" :key="id" type="button"
+        :class="{ active: tab === id }" :disabled="!bundle && id !== 'data'" @click="tab = id"
+      >
+        {{ label }}
+      </button>
     </nav>
 
     <p v-if="error" class="alert">{{ error }}</p>
 
-    <template v-if="data">
-      <MonthView v-if="tab === 'month'" :data="data" />
-      <SubscriptionsView v-else-if="tab === 'subs'" :data="data" @save="save" />
-      <DeadlinesView v-else-if="tab === 'deadlines'" :data="data" />
-      <ImportView v-else-if="tab === 'import'" :data="data" @save="save" />
-      <DataView v-else :data="data" @save="save" @clear="clear" />
+    <template v-if="bundle && tab !== 'data'">
+      <MonthView v-if="tab === 'month'" :bundle="bundle" :today="today" />
+      <CalendarView v-else-if="tab === 'calendar'" :bundle="bundle" />
+      <SubscriptionsView v-else-if="tab === 'subs'" :bundle="bundle" :pending="pending" @decide="decide" />
+      <DeadlinesView v-else-if="tab === 'deadlines'" :bundle="bundle" :today="today" />
+      <ExploreView v-else-if="tab === 'explore'" :bundle="bundle" />
     </template>
+    <DataView
+      v-else :bundle="bundle" :pending="pending"
+      @loaded="loaded" @demo="loaded(demoBundle(today))" @clear="clear"
+    />
   </main>
 </template>

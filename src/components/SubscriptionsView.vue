@@ -1,66 +1,48 @@
 <script setup>
-// «Abbonamenti»: quanto costano in un anno, e quali rimettere in discussione.
-import { computed } from 'vue'
-import { annualCost, lastPayment, linkIndex } from '../domain/commitments.js'
-import { currentMonth } from '../domain/dates.js'
+// «Abbonamenti»: quanto costano in un anno e quali rimettere in discussione.
+// Le decisioni si salvano qui e si mandano alla pipeline con un file (scheda Dati).
+import { computed, ref } from 'vue'
+import { annualTotal, decisionOf, subscriptionTree } from '../domain/view.js'
+import { DECISIONS } from '../data/decisions.js'
 import { formatAmount } from '../domain/money.js'
 
 const props = defineProps({
-  data: { type: Object, required: true }
+  bundle: { type: Object, required: true },
+  pending: { type: Object, required: true }
 })
-const emit = defineEmits(['save'])
+const emit = defineEmits(['decide'])
 
-const month = currentMonth()
-const money = (c) => formatAmount(c, props.data.baseCurrency)
-const DECISIONS = [
-  { value: null, label: '—' },
-  { value: 'keep', label: 'Tengo' },
-  { value: 'review', label: 'Da valutare' },
-  { value: 'cancel', label: 'Da disdire' }
-]
-const STATUS = { trial: 'in prova', ended: 'finito' }
+const money = (c) => formatAmount(c)
+const kind = ref('abbonamento')
+const LABEL = { tengo: 'Tengo', 'da valutare': 'Da valutare', 'da disdire': 'Da disdire' }
+const CSS = { tengo: 'keep', 'da valutare': 'review', 'da disdire': 'cancel' }
+const STATUS = { 'in prova': 'in prova' }
 
-const rows = computed(() => {
-  const index = linkIndex(props.data)
-  const commitments = props.data.commitments ?? []
-  const all = commitments.filter((c) => c.type === 'subscription')
-  const inside = (id) => commitments.filter((c) => c.containerId === id)
-  const enrich = (c) => {
-    const last = lastPayment(props.data, c, index)
-    return { ...c, annual: annualCost(props.data, c, month, index), last: last?.date ?? null, lastAmount: last?.amount ?? null }
-  }
-  const top = all.filter((c) => !c.containerId).map(enrich)
-  // Dentro un contenitore si mostrano tutte le voci, anche le rate obbligatorie.
-  const children = (id) => inside(id).filter((c) => c.status !== 'ended').map(enrich).sort((a, b) => b.annual - a.annual)
-  return top
-    .filter((c) => c.status !== 'ended')
-    .sort((a, b) => b.annual - a.annual)
-    .map((c) => ({ ...c, children: children(c.id) }))
-})
-
-const total = computed(() => rows.value.reduce((s, c) => s + c.annual, 0))
-const count = computed(() => rows.value.reduce((s, c) => s + (c.children.length || 1), 0))
+const rows = computed(() => subscriptionTree(props.bundle, { type: kind.value }))
+const total = computed(() => annualTotal(rows.value))
+const count = computed(() => rows.value.reduce((s, c) => s + 1 + c.children.length, 0))
 const toCancel = computed(() => {
   let s = 0
   for (const c of rows.value) {
-    if (c.decision === 'cancel') s += c.annual
-    for (const k of c.children) if (k.decision === 'cancel') s += k.annual
+    if (decisionOf(c, props.pending) === 'da disdire') s += c.costo_annuo
+    for (const k of c.children) if (decisionOf(k, props.pending) === 'da disdire') s += k.costo_annuo
   }
   return s
 })
-
-function decide(id, value) {
-  const data = JSON.parse(JSON.stringify(props.data))
-  data.commitments.find((c) => c.id === id).decision = value || null
-  emit('save', data)
-}
-const fmtDate = (d) => (d ? d.split('-').reverse().join('.') : '—')
+const dec = (v) => decisionOf(v, props.pending)
+const toggle = (v, d) => emit('decide', v.id, dec(v) === d ? null : d)
+const fmtMonth = (k) => (k ? `${k.slice(5, 7)}.${k.slice(0, 4)}` : '—')
 </script>
 
 <template>
   <section>
+    <div class="segmented" role="group" aria-label="Tipo di voce">
+      <button type="button" :class="{ active: kind === 'abbonamento' }" @click="kind = 'abbonamento'">Abbonamenti</button>
+      <button type="button" :class="{ active: kind === 'obbligatoria' }" @click="kind = 'obbligatoria'">Spese fisse</button>
+    </div>
+
     <div class="hero">
-      <div class="hero-label">Abbonamenti in un anno</div>
+      <div class="hero-label">{{ kind === 'abbonamento' ? 'Abbonamenti' : 'Spese fisse' }} in un anno</div>
       <div class="hero-value">{{ money(total) }}</div>
       <div class="hero-sub">{{ count }} voci · {{ money(Math.round(total / 12)) }} al mese</div>
       <div v-if="toCancel" class="hero-sub ok">Disdicendo quelli segnati risparmiate {{ money(toCancel) }} all'anno</div>
@@ -70,48 +52,50 @@ const fmtDate = (d) => (d ? d.split('-').reverse().join('.') : '—')
       <li v-for="c in rows" :key="c.id" class="sub-card">
         <div class="sub-head">
           <div>
-            <strong>{{ c.name }}</strong>
-            <span v-if="STATUS[c.status]" class="badge">{{ STATUS[c.status] }}</span>
+            <strong>{{ c.nome }}</strong>
+            <span class="badge">{{ c.priorita }}</span>
+            <span v-if="STATUS[c.stato]" class="badge">{{ STATUS[c.stato] }}</span>
             <div class="muted small">
-              {{ c.paidVia || 'canale da indicare' }} · ultimo pagamento {{ fmtDate(c.last) }}<template v-if="c.lastAmount != null">: {{ money(c.lastAmount) }}</template>
+              {{ c.canale || 'canale da indicare' }} · ultimo pagamento {{ fmtMonth(c.ultimo_mese_pagato) }}
+              · pagati {{ money(c.pagato_12_mesi) }} in 12 mesi
             </div>
           </div>
           <div class="sub-cost">
-            <div>{{ money(c.annual) }}<span class="muted small"> / anno</span></div>
-            <div class="muted small">{{ money(Math.round(c.annual / 12)) }} / mese</div>
+            <div>{{ money(c.costo_annuo) }}<span class="muted small"> / anno</span></div>
+            <div class="muted small">{{ money(c.quota_corrente) }} / mese</div>
           </div>
         </div>
-        <p v-if="c.note" class="muted small">{{ c.note }}</p>
-        <div class="decision" role="group" :aria-label="`Decisione per ${c.name}`">
+        <p v-if="c.nota" class="muted small">{{ c.nota }}</p>
+        <div class="decision" role="group" :aria-label="`Decisione per ${c.nome}`">
           <button
-            v-for="d in DECISIONS.slice(1)" :key="d.value" type="button"
-            :class="['chip', d.value, { active: c.decision === d.value }]"
-            @click="decide(c.id, c.decision === d.value ? null : d.value)"
+            v-for="d in DECISIONS" :key="d" type="button"
+            :class="['chip', CSS[d], { active: dec(c) === d }]"
+            @click="toggle(c, d)"
           >
-            {{ d.label }}
+            {{ LABEL[d] }}
           </button>
+          <span v-if="pending[c.id]" class="muted small">da inviare</span>
         </div>
         <ul v-if="c.children.length" class="children">
           <li v-for="k in c.children" :key="k.id">
             <span>
-              {{ k.name }}
-              <span v-if="k.type === 'mandatory'" class="badge">rate</span>
-              <span v-if="STATUS[k.status]" class="badge">{{ STATUS[k.status] }}</span>
-              <span v-if="k.endMonth" class="muted small"> · fino a {{ k.endMonth.split('-').reverse().join('.') }}</span>
+              {{ k.nome }}
+              <span v-if="k.tipo === 'obbligatoria'" class="badge">fisso</span>
+              <span v-if="k.mese_fine" class="muted small"> · fino a {{ k.mese_fine.split('-').reverse().join('.') }}</span>
             </span>
-            <span class="muted small">{{ k.annual ? `${money(Math.round(k.annual / 12))} / mese` : 'importo dalla fattura' }}</span>
-            <span v-if="k.type === 'subscription'" class="decision compact">
+            <span class="muted small">{{ money(k.quota_corrente) }} / mese</span>
+            <span v-if="k.tipo === 'abbonamento'" class="decision compact">
               <button
-                v-for="d in DECISIONS.slice(1)" :key="d.value" type="button"
-                :class="['chip', d.value, { active: k.decision === d.value }]"
-                @click="decide(k.id, k.decision === d.value ? null : d.value)"
-              >{{ d.label }}</button>
+                v-for="d in DECISIONS" :key="d" type="button"
+                :class="['chip', CSS[d], { active: dec(k) === d }]"
+                @click="toggle(k, d)"
+              >{{ LABEL[d] }}</button>
             </span>
           </li>
-          <li class="muted small">Compresi nell'addebito di {{ c.name }}: da dettagliare con la fattura.</li>
+          <li class="muted small">Compresi nell'addebito di {{ c.nome }}.</li>
         </ul>
       </li>
     </ul>
-    <p v-if="!rows.length" class="muted">Nessun abbonamento definito: carica il file di configurazione nella scheda Importa.</p>
+    <p v-if="!rows.length" class="muted">Nessuna voce.</p>
   </section>
 </template>

@@ -1,102 +1,60 @@
+import { readFileSync } from 'node:fs'
+import 'fake-indexeddb/auto'
 import { describe, expect, it } from 'vitest'
-import { createBrowserRepository, createLocalRepository, createMemoryStorage, InvalidDataError, STORAGE_KEY } from '../src/data/repository.js'
-import { decryptExport, encryptExport } from '../src/data/encrypted-export.js'
-import { demoData } from '../src/data/demo.js'
-import { emptyData } from '../src/domain/model.js'
+import { decryptBundle, encryptBundle } from '../src/data/bundle.js'
+import { decisionsFile, reconcile, setDecision } from '../src/data/decisions.js'
+import { demoBundle } from '../src/data/demo.js'
+import { createStore } from '../src/data/store.js'
 
-describe('repository locale', () => {
-  it('restituisce un documento vuoto la prima volta', async () => {
-    const repo = createLocalRepository(createMemoryStorage())
-    expect(await repo.load()).toEqual(emptyData())
+describe('file cifrato della pipeline', () => {
+  it('legge un file creato dalla pipeline Python (fd export)', async () => {
+    const text = readFileSync(new URL('./fixtures/esempio-dalla-pipeline.fdm', import.meta.url), 'utf8')
+    const b = await decryptBundle(text, 'passphrase-di-esempio')
+    expect(b.meta.esempio).toBe(true)
+    expect(b.piano.length).toBe(3)
   })
 
-  it('salva e ricarica', async () => {
-    const repo = createLocalRepository(createMemoryStorage())
-    const data = demoData('2026-12')
-    await repo.save(data)
-    expect(await repo.load()).toEqual(data)
-    await repo.clear()
-    expect(await repo.load()).toEqual(emptyData())
-  })
-
-  it('rifiuta di salvare dati non validi', async () => {
-    const repo = createLocalRepository(createMemoryStorage())
-    const data = demoData('2026-12')
-    data.accounts[0].currency = 'USD'
-    await expect(repo.save(data)).rejects.toBeInstanceOf(InvalidDataError)
+  it('andata e ritorno, passphrase sbagliata, file estraneo', async () => {
+    const b = demoBundle('2026-12-12')
+    const text = await encryptBundle(b, 'una-passphrase', { iterations: 1000 })
+    expect(text).not.toContain('SUPERMERCATO')
+    expect(await decryptBundle(text, 'una-passphrase')).toEqual(b)
+    await expect(decryptBundle(text, 'sbagliata')).rejects.toThrow('Passphrase errata')
+    await expect(decryptBundle('{"format":"altro"}', 'x')).rejects.toThrow('non è un file dati')
+    await expect(decryptBundle('ciao', 'x')).rejects.toThrow('non è un file dati')
   })
 })
 
-describe('export cifrato', () => {
-  const fast = { iterations: 1000 }
-
-  it('andata e ritorno con la passphrase giusta', async () => {
-    const data = demoData('2026-12')
-    const file = await encryptExport(data, 'una passphrase lunga', fast)
-    expect(file).not.toContain('Conto comune')
-    expect(await decryptExport(file, 'una passphrase lunga')).toEqual(data)
+describe('decisioni', () => {
+  it('file per il lake nel formato atteso dalla pipeline', () => {
+    let p = setDecision({}, 'musica', 'da disdire', '2026-12-12T10:00:00.000Z')
+    p = setDecision(p, 'video', null, '2026-12-12T10:01:00.000Z')
+    const f = JSON.parse(decisionsFile(p, '2026-12-12T10:02:00.000Z'))
+    expect(f.format).toBe('family-dragons/decisioni')
+    expect(f.decisioni).toEqual([
+      { voce: 'musica', decisione: 'da disdire', decisa_il: '2026-12-12T10:00:00.000Z' },
+      { voce: 'video', decisione: null, decisa_il: '2026-12-12T10:01:00.000Z' }
+    ])
+    expect(() => setDecision({}, 'x', 'forse')).toThrow()
   })
 
-  it('fallisce con la passphrase sbagliata', async () => {
-    const file = await encryptExport(demoData('2026-12'), 'una passphrase lunga', fast)
-    await expect(decryptExport(file, 'sbagliata!!')).rejects.toThrow('Passphrase errata')
-  })
-
-  it('rifiuta passphrase corte e file estranei', async () => {
-    await expect(encryptExport(demoData('2026-12'), 'corta')).rejects.toThrow('almeno 8')
-    await expect(decryptExport('{"a":1}', 'qualunque')).rejects.toThrow('non è un export')
-    await expect(decryptExport('non json', 'qualunque')).rejects.toThrow('non è un export valido')
-  })
-
-  it('due export degli stessi dati sono diversi (sale e IV casuali)', async () => {
-    const data = demoData('2026-12')
-    const a = await encryptExport(data, 'una passphrase lunga', fast)
-    const b = await encryptExport(data, 'una passphrase lunga', fast)
-    expect(a).not.toBe(b)
+  it('le decisioni rientrate dalla pipeline escono dalla coda', () => {
+    const p = setDecision({}, 'musica', 'da disdire', '2026-12-12T10:00:00.000Z')
+    const voci = [{ id: 'musica', decisione: 'da disdire', decisione_app_il: '2026-12-12T10:00:00' }]
+    expect(reconcile(p, voci)).toEqual({})
+    expect(reconcile(p, [{ id: 'musica', decisione: 'tengo', decisione_app_il: null }])).toEqual(p)
+    expect(reconcile(p, [])).toEqual({}) // voce sparita
   })
 })
 
-describe('repository IndexedDB', () => {
-  it('salva, ricarica e cancella', async () => {
-    const { IDBFactory } = await import('fake-indexeddb')
-    const repo = createBrowserRepository({ indexedDB: new IDBFactory(), storage: createMemoryStorage() })
-    expect(await repo.load()).toEqual(emptyData())
-    const data = demoData('2026-12')
-    await repo.save(data)
-    expect(await repo.load()).toEqual(data)
-    await repo.clear()
-    expect(await repo.load()).toEqual(emptyData())
-  })
-
-  it('sposta i dati dal localStorage al primo avvio', async () => {
-    const { IDBFactory } = await import('fake-indexeddb')
-    const storage = createMemoryStorage()
-    const data = demoData('2026-12')
-    await createLocalRepository(storage).save(data)
-    const repo = createBrowserRepository({ indexedDB: new IDBFactory(), storage })
-    expect(await repo.load()).toEqual(data)
-    expect(storage.getItem(STORAGE_KEY)).toBeNull()
-    expect(await repo.load()).toEqual(data)
-  })
-
-  it('senza IndexedDB ripiega sul localStorage', async () => {
-    const storage = createMemoryStorage()
-    const repo = createBrowserRepository({ indexedDB: null, storage })
-    await repo.save(demoData('2026-12'))
-    expect(storage.getItem(STORAGE_KEY)).not.toBeNull()
-  })
-})
-
-describe('export cifrato con molti dati', () => {
-  it('cifra e decifra un documento di diversi MB', async () => {
-    const data = demoData('2026-12')
-    const base = data.transactions[1]
-    for (let i = 0; i < 20000; i++) {
-      data.transactions.push({ ...base, id: `big${i}`, note: 'x'.repeat(100) })
+describe('archivio locale', () => {
+  it('IndexedDB e memoria', async () => {
+    for (const store of [createStore(), createStore(null)]) {
+      expect(await store.get('bundle')).toBeNull()
+      await store.set('bundle', { a: 1 })
+      expect(await store.get('bundle')).toEqual({ a: 1 })
+      await store.del('bundle')
+      expect(await store.get('bundle')).toBeNull()
     }
-    const file = await encryptExport(data, 'una passphrase lunga', { iterations: 1000 })
-    expect(file.length).toBeGreaterThan(3_000_000)
-    const back = await decryptExport(file, 'una passphrase lunga')
-    expect(back.transactions).toHaveLength(data.transactions.length)
   })
 })

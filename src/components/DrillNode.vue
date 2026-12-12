@@ -6,12 +6,11 @@ import { formatAmount } from '../domain/money.js'
 const props = defineProps({
   node: { type: Object, required: true },
   level: { type: Number, default: 0 },
-  currency: { type: String, default: 'CHF' },
   share: { type: Number, default: null }
 })
 
 const open = ref(false)
-const money = (c) => formatAmount(c, props.currency)
+const money = (c) => formatAmount(c)
 const hasChildren = props.node.children.length > 0 || props.node.items.length > 0
 </script>
 
@@ -24,13 +23,13 @@ const hasChildren = props.node.children.length > 0 || props.node.items.length > 
       <span class="drill-amount" :class="{ ok: node.total < 0 }">{{ money(node.total) }}</span>
     </button>
     <ul v-if="open && node.children.length" class="drill-list">
-      <DrillNode v-for="child in node.children" :key="child.key" :node="child" :level="level + 1" :currency="currency" />
+      <DrillNode v-for="child in node.children" :key="child.key" :node="child" :level="level + 1" />
     </ul>
     <ul v-else-if="open && node.items.length" class="drill-list items">
       <li v-for="t in node.items" :key="t.id" class="item">
-        <span class="muted">{{ t.date.slice(8, 10) }}.{{ t.date.slice(5, 7) }}</span>
-        <span class="item-text">{{ t.description?.split('|')[0] || t.merchant }}<em v-if="t.pending" class="muted"> · in sospeso</em></span>
-        <span class="drill-amount" :class="{ ok: t.kind === 'income' }">{{ t.kind === 'income' ? '−' : '' }}{{ money(t.amount) }}</span>
+        <span class="muted">{{ t.data.slice(8, 10) }}.{{ t.data.slice(5, 7) }}</span>
+        <span class="item-text">{{ t.esercente }}<em v-if="t.in_sospeso" class="muted"> · in sospeso</em></span>
+        <span class="drill-amount" :class="{ ok: t.importo > 0 }">{{ money(-t.importo) }}</span>
       </li>
     </ul>
   </li>

@@ -1,101 +1,100 @@
 <script setup>
-import { ref } from 'vue'
-import { decryptExport, encryptExport } from '../data/encrypted-export.js'
-import { demoData } from '../data/demo.js'
-import { currentMonth } from '../domain/dates.js'
+// «Dati»: carica il file della pipeline, manda le decisioni alla pipeline, dati di esempio.
+import { computed, ref } from 'vue'
+import { decryptBundle } from '../data/bundle.js'
+import { decisionsFile } from '../data/decisions.js'
 
 const props = defineProps({
-  data: { type: Object, required: true }
+  bundle: { type: Object, default: null },
+  pending: { type: Object, required: true }
 })
-const emit = defineEmits(['save', 'clear'])
+const emit = defineEmits(['loaded', 'demo', 'clear'])
 
+const file = ref(null)
 const passphrase = ref('')
-const message = ref('')
-const pendingBackup = ref(null)
+const busy = ref(false)
+const error = ref('')
+const confirmClear = ref(false)
+const nPending = computed(() => Object.keys(props.pending).length)
+const fmtTime = (s) => (s ? new Date(s).toLocaleString('it-CH', { dateStyle: 'medium', timeStyle: 'short' }) : '—')
+const fmt = (d) => (d ? d.split('-').reverse().join('.') : '—')
 
-const span = (d) => {
-  const dates = d.transactions.map((t) => t.date).sort()
-  return dates.length ? `dal ${dates[0]} al ${dates.at(-1)}` : 'nessun movimento'
+function pick(e) {
+  file.value = e.target.files?.[0] ?? null
+  error.value = ''
 }
 
-async function exportBackup() {
-  message.value = ''
+async function load() {
+  busy.value = true
+  error.value = ''
   try {
-    const text = await encryptExport(props.data, passphrase.value)
-    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `family-dragons-${new Date().toISOString().slice(0, 10)}.export.json`
-    a.click()
-    URL.revokeObjectURL(url)
-    message.value = 'Backup cifrato scaricato. Senza la passphrase non si può riaprire.'
+    const bundle = await decryptBundle(await file.value.text(), passphrase.value)
+    passphrase.value = ''
+    emit('loaded', bundle)
   } catch (e) {
-    message.value = e.message
+    error.value = e.message
+  } finally {
+    busy.value = false
   }
 }
 
-async function importBackup(event) {
-  const file = event.target.files[0]
-  event.target.value = ''
-  if (!file) return
-  try {
-    pendingBackup.value = await decryptExport(await file.text(), passphrase.value)
-  } catch (e) {
-    message.value = e.message
-  }
-}
-
-function confirmRestore() {
-  emit('save', pendingBackup.value)
-  message.value = `Backup ripristinato: ${pendingBackup.value.transactions.length} movimenti.`
-  pendingBackup.value = null
-}
-
-function loadDemo() {
-  emit('save', demoData(currentMonth()))
-}
-
-function clearAll() {
-  emit('clear')
-  message.value = 'Dati di questo browser cancellati.'
+function download() {
+  const blob = new Blob([decisionsFile(props.pending)], { type: 'application/json' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `decisioni-${new Date().toISOString().slice(0, 10)}.json`
+  a.click()
+  URL.revokeObjectURL(a.href)
 }
 </script>
 
 <template>
   <section>
-    <h2>Backup cifrato</h2>
-    <p class="muted">
-      I dati vivono solo in questo browser. Il backup serve per conservarli e per passarli all'altro
-      dispositivo: è cifrato con la passphrase (almeno 8 caratteri).
+    <h2>I dati</h2>
+    <p v-if="bundle && bundle.meta.esempio" class="alert">Stai guardando dati di esempio, tutti inventati.</p>
+    <table v-if="bundle" class="ledger">
+      <tbody>
+        <tr><td>Movimenti fino al</td><td class="num">{{ fmt(bundle.meta.dati_al) }}</td></tr>
+        <tr><td>File creato il</td><td class="num">{{ fmtTime(bundle.meta.generato_il) }}</td></tr>
+        <tr><td>Movimenti</td><td class="num">{{ bundle.movimenti.length }}</td></tr>
+      </tbody>
+    </table>
+    <p v-else class="muted">Nessun dato caricato.</p>
+
+    <h2>Carica il file della pipeline</h2>
+    <p class="muted small">
+      Sul PC: <code>uv run fd export</code> crea <code>family-dragons-dati.fdm</code> nella cartella export.
+      Il file è cifrato: serve la passphrase scelta all'export. I dati restano solo su questo dispositivo.
     </p>
     <div class="row-actions">
-      <input id="backup-passphrase" v-model="passphrase" name="backup-passphrase" type="password" placeholder="Passphrase" autocomplete="new-password" aria-label="Passphrase del backup">
-      <button type="button" class="btn" :disabled="passphrase.length < 8" @click="exportBackup">Scarica backup</button>
-      <label class="btn secondary" :class="{ disabled: passphrase.length < 8 }">
-        Carica backup
-        <input name="backup-file" type="file" accept=".json" hidden :disabled="passphrase.length < 8" @change="importBackup">
-      </label>
+      <input type="file" name="fdm-file" accept=".fdm,application/json" @change="pick">
+      <input v-model="passphrase" type="password" name="passphrase" placeholder="Passphrase" autocomplete="current-password">
+      <button type="button" class="btn" :disabled="!file || !passphrase || busy" @click="load">{{ busy ? 'Apro…' : 'Carica' }}</button>
     </div>
+    <p v-if="error" class="alert">{{ error }}</p>
 
-    <div v-if="pendingBackup" class="alert">
-      <p>
-        Il backup contiene {{ pendingBackup.transactions.length }} movimenti ({{ span(pendingBackup) }}).
-        Ora in questo browser ce ne sono {{ data.transactions.length }} ({{ span(data) }}).
-        Ripristinando, i dati di questo browser vengono sostituiti.
-      </p>
-      <div class="row-actions">
-        <button type="button" class="btn" @click="confirmRestore">Sostituisci con il backup</button>
-        <button type="button" class="btn secondary" @click="pendingBackup = null">Annulla</button>
-      </div>
+    <h2>Decisioni da mandare alla pipeline</h2>
+    <p class="muted small">
+      Le decisioni prese su «Abbonamenti» restano qui finché non arrivano alla pipeline:
+      scarica il file e buttalo nella cartella <code>_inbox</code> del lake, poi <code>fd run</code>.
+      Al prossimo caricamento spariscono da qui.
+    </p>
+    <ul v-if="nPending" class="plain small">
+      <li v-for="(d, voce) in pending" :key="voce">{{ voce }}: {{ d.decisione ?? 'nessuna decisione' }}</li>
+    </ul>
+    <div class="row-actions">
+      <button type="button" class="btn secondary" :disabled="!nPending" @click="download">Scarica decisioni ({{ nPending }})</button>
     </div>
 
     <h2>Altro</h2>
-    <p class="muted">{{ data.transactions.length }} movimenti, {{ data.accounts.length }} conti, {{ data.categories.length }} categorie.</p>
     <div class="row-actions">
-      <button type="button" class="btn secondary" @click="loadDemo">Carica dati di esempio</button>
-      <button type="button" class="link" @click="clearAll">Cancella i dati di questo browser</button>
+      <button type="button" class="btn secondary" @click="emit('demo')">Prova con dati di esempio</button>
+      <button v-if="!confirmClear" type="button" class="link" @click="confirmClear = true">Cancella i dati da questo dispositivo</button>
+      <template v-else>
+        <span class="small">Cancellare dati e decisioni non inviate?</span>
+        <button type="button" class="btn secondary" @click="emit('clear'); confirmClear = false">Sì, cancella</button>
+        <button type="button" class="link" @click="confirmClear = false">Annulla</button>
+      </template>
     </div>
-
-    <p v-if="message" class="alert">{{ message }}</p>
   </section>
 </template>

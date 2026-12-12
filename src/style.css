@@ -95,3 +95,31 @@ input[type='password'], input[type='text'] { padding: 8px 10px; border: 1px soli
 
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .table-wrap table { min-width: 640px; }
+
+/* --- fase 4: cascata, calendario, segmenti */
+.tabs button:disabled { opacity: 0.35; cursor: default; }
+.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 8px 0; flex-wrap: wrap; }
+.segmented button { border: none; background: #fff; padding: 7px 12px; font: inherit; font-size: 0.88rem; cursor: pointer; color: var(--muted); }
+.segmented button.active { background: var(--ink); color: #fff; }
+.cascade { list-style: none; padding: 0; margin: 0; }
+.cascade li { display: grid; grid-template-columns: 34px 1fr auto 92px; grid-template-areas: 'code name amount state' 'track track track track'; gap: 4px 8px; padding: 8px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+.cascade .code { grid-area: code; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cascade .name { grid-area: name; }
+.cascade .amount { grid-area: amount; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.cascade .state { grid-area: state; text-align: right; color: var(--pos); font-size: 0.88rem; white-space: nowrap; }
+.cascade li.uncovered .state { color: var(--neg); font-weight: 600; }
+.cascade .track { grid-area: track; position: relative; height: 6px; background: #f2f2f4; border-radius: 99px; }
+.cascade .fill { position: absolute; top: 0; bottom: 0; background: #7a9a7e; border-radius: 99px; }
+.cascade li.uncovered .fill { background: #e08f86; }
+.cascade .income { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
+.calendar tr.income td { background: #f4f7f4; }
+.calendar tr.other td { color: var(--muted); }
+.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+code { background: #f4f4f6; padding: 1px 5px; border-radius: 4px; font-size: 0.85em; }
+input[type='file'] { font: inherit; max-width: 100%; }
+
+@media (max-width: 520px) {
+  .cascade li { grid-template-columns: 30px 1fr auto; grid-template-areas: 'code name amount' 'code state state' 'track track track'; }
+  .cascade .state { text-align: left; }
+  .calendar th:nth-child(4), .calendar td:nth-child(4) { white-space: nowrap; }
+}
