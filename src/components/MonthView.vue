@@ -1,7 +1,7 @@
 <script setup>
 // «Questo mese»: quanto resta, la cascata delle priorità e dove vanno le spese variabili.
 import { computed, ref, watch } from 'vue'
-import { cascadeFor, drilldown, fixedFor, months, monthOfKey, pace, planFor, upcomingRenewals, variableFor } from '../domain/view.js'
+import { cascadeDetail, cascadeFor, drilldown, fixedFor, months, monthOfKey, pace, planFor, upcomingRenewals, variableFor } from '../domain/view.js'
 import { formatAmount } from '../domain/money.js'
 import DrillNode from './DrillNode.vue'
 
@@ -25,6 +25,9 @@ const rhythm = computed(() => pace(props.bundle, month.value, props.today))
 const soon = computed(() => upcomingRenewals(props.bundle, props.today, 2).filter((r) => r.deadline && r.deadline >= props.today))
 const isCurrent = computed(() => month.value === monthOfKey(props.bundle.meta.mese_corrente))
 const showFixed = ref(false)
+const openLevel = ref(null)
+const detail = computed(() => (openLevel.value ? cascadeDetail(props.bundle, month.value, openLevel.value) : null))
+const FREQ = { trimestrale: 'quota 1/3', annuale: 'quota 1/12', irregolare: 'media 12 mesi' }
 
 const monthLabel = computed(() => {
   const [y, m] = month.value.split('-').map(Number)
@@ -66,27 +69,62 @@ const fmt = (d) => d.split('-').reverse().join('.')
       <template v-if="cascade.firstUncovered">Dal livello {{ cascade.firstUncovered.priorita }} in giù non bastano.</template>
       <template v-else>Questo mese bastano per tutti i livelli.</template>
     </p>
+    <p class="muted small">Tocca un livello per vedere le voci e le spese che lo compongono.</p>
     <ol class="cascade">
-      <li v-for="l in cascade.levels" :key="l.priorita" :class="{ uncovered: !l.coperto }">
-        <span class="code">{{ l.priorita }}</span>
-        <span class="name">
-          {{ l.nome }}
-          <span v-if="l.attese_variabili || l.speso_variabili" class="muted small">
-            · speso {{ money(l.speso_variabili) }}<template v-if="l.attese_variabili"> su {{ money(l.attese_variabili) }} attesi</template>
+      <li
+        v-for="l in [...cascade.levels, ...(cascade.outside ? [cascade.outside] : [])]" :key="l.priorita"
+        :class="{ uncovered: l.coperto === false, open: openLevel === l.priorita, outside: l.priorita === 'FC' }"
+      >
+        <button type="button" class="level-toggle" :aria-expanded="openLevel === l.priorita" @click="openLevel = openLevel === l.priorita ? null : l.priorita">
+          <span class="code">{{ l.priorita }}</span>
+          <span class="name">
+            {{ l.nome }}
+            <span v-if="l.attese_variabili || l.speso_variabili" class="muted small">
+              · speso {{ money(l.speso_variabili) }}<template v-if="l.attese_variabili"> su {{ money(l.attese_variabili) }} attesi</template>
+            </span>
           </span>
-        </span>
-        <span class="amount">{{ money(l.impegno) }}</span>
-        <span class="state">{{ l.coperto ? '✓' : `manca ${money(l.scoperto)}` }}</span>
-        <span class="track" aria-hidden="true">
-          <span class="fill" :style="{ left: `${((l.cumulato - l.impegno) / maxCum) * 100}%`, width: `${(l.impegno / maxCum) * 100}%` }" />
-          <span class="income" :style="{ left: `${(plan.entrate_usate / maxCum) * 100}%` }" />
-        </span>
+          <span class="amount">{{ money(l.impegno) }}</span>
+          <span class="state">{{ l.priorita === 'FC' ? 'a parte' : l.coperto ? '✓' : `manca ${money(l.scoperto)}` }}</span>
+          <span v-if="l.priorita !== 'FC'" class="track" aria-hidden="true">
+            <span class="fill" :style="{ left: `${((l.cumulato - l.impegno) / maxCum) * 100}%`, width: `${(l.impegno / maxCum) * 100}%` }" />
+            <span class="income" :style="{ left: `${(plan.entrate_usate / maxCum) * 100}%` }" />
+          </span>
+        </button>
+        <div v-if="openLevel === l.priorita && detail" class="level-detail">
+          <p class="muted small">
+            Impegno = voci ricorrenti {{ money(l.quota_voci) }}
+            <template v-if="l.attese_variabili || l.speso_variabili">
+              + spese variabili {{ money(Math.max(l.attese_variabili, l.speso_variabili)) }}
+              ({{ l.speso_variabili >= l.attese_variabili ? 'già spese' : `attese in media; finora ${money(l.speso_variabili)}` }})
+            </template>
+          </p>
+          <table v-if="detail.voci.length" class="ledger">
+            <thead><tr><th>Voce</th><th class="num">Quota</th><th class="num">Pagato nel mese</th></tr></thead>
+            <tbody>
+              <tr v-for="v in detail.voci" :key="v.id">
+                <td>
+                  {{ v.nome }}
+                  <span v-if="FREQ[v.frequenza]" class="muted small"> · {{ FREQ[v.frequenza] }}</span>
+                  <div class="muted small">{{ v.flessibilita }}<template v-if="v.canale"> · {{ v.canale }}</template></div>
+                </td>
+                <td class="num">{{ money(v.quota) }}</td>
+                <td class="num" :class="{ muted: !v.pagato }">{{ v.pagato ? money(v.pagato) : 'non ancora' }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <template v-if="detail.nVariabili">
+            <p class="small"><strong>Spese variabili</strong> · {{ detail.nVariabili }} movimenti</p>
+            <ul class="drill-list root">
+              <DrillNode v-for="g in detail.variabili" :key="g.key" :node="g" />
+            </ul>
+          </template>
+          <p v-if="!detail.voci.length && !detail.nVariabili" class="muted small">Niente in questo livello nel mese.</p>
+          <p v-if="l.priorita === 'FC'" class="muted small">
+            Le imposte non consumano le entrate della cascata: dopo tutti i livelli restano {{ money(l.accantonabile) }} da poter accantonare.
+          </p>
+        </div>
       </li>
     </ol>
-    <p v-if="cascade.outside" class="pace">
-      <strong>{{ cascade.outside.nome }}</strong> (imposte): {{ money(cascade.outside.impegno) }} al mese.
-      Dopo tutti i livelli restano {{ money(cascade.outside.accantonabile) }} da poter accantonare.
-    </p>
 
     <h2>Il conto del mese</h2>
     <table class="ledger">

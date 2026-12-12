@@ -175,3 +175,20 @@ export function periodMovements(b, month, n, { natura = null } = {}) {
     return mm >= from && mm <= month && m.natura !== 'entrata' && (!natura || m.natura === natura)
   })
 }
+
+/**
+ * Dettaglio di un livello della cascata nel mese: le voci ricorrenti con quota e pagato,
+ * e le spese variabili di quel livello (zoom per gruppo -> categoria -> esercente).
+ * Un movimento senza priorità (es. senza categoria) conta nell'ultimo livello, P8.
+ */
+export function cascadeDetail(b, month, priorita) {
+  const quotas = new Map(b.voci_mese.filter((v) => v.mese_key === mk(month)).map((v) => [v.voce_id, v]))
+  const voci = b.voci
+    .filter((v) => !v.contenitore && v.priorita === priorita)
+    .map((v) => ({ ...v, quota: quotas.get(v.id)?.quota_prevista ?? 0, pagato: quotas.get(v.id)?.importo_effettivo ?? 0 }))
+    .filter((v) => v.quota !== 0 || v.pagato !== 0)
+    .sort((a, c) => c.quota - a.quota)
+  const level = (m) => m.priorita ?? 'P8'
+  const moves = variableFor(b, month).filter((m) => level(m) === priorita)
+  return { voci, variabili: drilldown(b, moves), nVariabili: moves.length }
+}

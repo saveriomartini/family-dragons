@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { demoBundle } from '../src/data/demo.js'
 import {
-  annualTotal, calendar, cascadeFor, decisionOf, drilldown, fixedFor, months, pace, periodMovements,
+  annualTotal, calendar, cascadeDetail, cascadeFor, decisionOf, drilldown, fixedFor, months, pace, periodMovements,
   planFor, subscriptionTree, upcomingRenewals, validateBundle, variableFor
 } from '../src/domain/view.js'
 
@@ -101,5 +101,23 @@ describe('calendario', () => {
     expect(c.upcoming.every((r) => !r.pagato && r.data_prevista >= c.balance.at)).toBe(true)
     expect(c.missing.every((r) => r.data_prevista < c.balance.at)).toBe(true)
     expect(c.lowest.saldo_previsto_dopo).toBe(Math.min(...c.upcoming.map((r) => r.saldo_previsto_dopo)))
+  })
+})
+
+describe('dettaglio della cascata', () => {
+  it('voci e spese variabili di un livello', () => {
+    const p0 = cascadeDetail(b, '2026-11', 'P0')
+    expect(p0.voci.map((v) => v.id)).toEqual(['mutuo'])
+    expect(p0.nVariabili).toBe(0)
+    const p6 = cascadeDetail(b, '2026-11', 'P6')
+    expect(p6.voci).toEqual([])
+    expect(p6.variabili.reduce((s, g) => s + g.total, 0)).toBe(8450 + 6120 + 1280 - 1250)
+  })
+
+  it('un movimento senza priorità conta in P8', () => {
+    const x = structuredClone(b)
+    x.movimenti.push({ id: 'senza', data: '2026-11-20', conto: 'comune', esercente: 'NUOVO NEGOZIO', esercente_key: 'NUOVO NEGOZIO', categoria: null, voce: null, importo: -5000, natura: 'variabile', priorita: null, in_sospeso: false })
+    const p8 = cascadeDetail(x, '2026-11', 'P8')
+    expect(p8.variabili.find((g) => g.label === 'Senza categoria').total).toBe(5000)
   })
 })
