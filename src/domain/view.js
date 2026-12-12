@@ -239,14 +239,23 @@ export function comparedDrilldown(b, months, filter = () => true) {
   const lastYear = months.map((m) => addMonths(m, -12))
   const hasLastYear = lastYear.every((m) => seen.has(m))
   const fraction = monthFraction(b, months[months.length - 1])
-  const weight = months.length - 1 + fraction
-  const base = before.length ? totalsByPath(drilldown(b, movesIn(b, before, filter))) : null
-  const ly = hasLastYear ? totalsByPath(drilldown(b, movesIn(b, lastYear, filter))) : null
+  // Le spese variabili si distribuiscono nel mese: per il mese in corso conta la parte già
+  // passata. Le fisse e gli abbonamenti arrivano in un colpo solo: si confrontano col mese intero.
+  const wVar = months.length - 1 + fraction
+  const wFix = months.length
+  const isVar = (m) => m.natura === 'variabile'
+  const totals = (ms, pred) => totalsByPath(drilldown(b, movesIn(b, ms, (m) => filter(m) && pred(m))))
+  const base = before.length ? [totals(before, isVar), totals(before, (m) => !isVar(m))] : null
+  const ly = hasLastYear ? [totals(lastYear, isVar), totals(lastYear, (m) => !isVar(m))] : null
 
   const annotate = (nodes, prefix = '') => nodes.map((n) => {
     const path = `${prefix}${n.key}`
-    const media = base ? Math.round(((base.get(path) ?? 0) / before.length) * weight) : null
-    const annoScorso = ly ? Math.round(((ly.get(path) ?? 0) * weight) / months.length) : null
+    const media = base
+      ? Math.round(((base[0].get(path) ?? 0) * wVar + (base[1].get(path) ?? 0) * wFix) / before.length)
+      : null
+    const annoScorso = ly
+      ? Math.round(((ly[0].get(path) ?? 0) * wVar + (ly[1].get(path) ?? 0) * wFix) / months.length)
+      : null
     const scarto = media == null ? null : n.total - media
     return {
       ...n,

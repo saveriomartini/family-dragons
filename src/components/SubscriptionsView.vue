@@ -5,6 +5,8 @@ import { computed, ref } from 'vue'
 import { annualTotal, decisionOf, subscriptionTree } from '../domain/view.js'
 import { DECISIONS } from '../data/decisions.js'
 import { formatAmount } from '../domain/money.js'
+import { subscriptionsTreemap } from '../domain/charts.js'
+import TreemapChart from './charts/TreemapChart.vue'
 
 const props = defineProps({
   bundle: { type: Object, required: true },
@@ -19,6 +21,7 @@ const CSS = { tengo: 'keep', 'da valutare': 'review', 'da disdire': 'cancel' }
 const STATUS = { 'in prova': 'in prova' }
 
 const rows = computed(() => subscriptionTree(props.bundle, { type: kind.value }))
+const map = computed(() => subscriptionsTreemap(props.bundle, kind.value))
 const total = computed(() => annualTotal(rows.value))
 const count = computed(() => rows.value.reduce((s, c) => s + 1 + c.children.length, 0))
 const toCancel = computed(() => {
@@ -47,6 +50,9 @@ const fmtMonth = (k) => (k ? `${k.slice(5, 7)}.${k.slice(0, 4)}` : '—')
       <div class="hero-sub">{{ count }} voci · {{ money(Math.round(total / 12)) }} al mese</div>
       <div v-if="toCancel" class="hero-sub ok">Disdicendo quelli segnati risparmiate {{ money(toCancel) }} all'anno</div>
     </div>
+
+    <TreemapChart :nodes="map" label="Costo annuo delle voci: la superficie è il costo" :height="300" />
+    <p class="muted small">La superficie è il costo annuo; tocca un riquadro per entrare (es. Swisscom).</p>
 
     <ul class="subs">
       <li v-for="c in rows" :key="c.id" class="sub-card">

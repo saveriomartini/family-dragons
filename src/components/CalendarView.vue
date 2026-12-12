@@ -3,6 +3,7 @@
 import { computed } from 'vue'
 import { calendar } from '../domain/view.js'
 import { formatAmount } from '../domain/money.js'
+import BalanceChart from './charts/BalanceChart.vue'
 
 const props = defineProps({ bundle: { type: Object, required: true } })
 const money = (c) => formatAmount(c)
@@ -27,6 +28,8 @@ const negative = computed(() => cal.value.lowest && cal.value.lowest.saldo_previ
       Solo addebiti automatici e stipendi regolari: le spese con le carte non sono comprese.
       Le voci pagate con carta o PayPal non toccano il conto corrente e non spostano il saldo.
     </p>
+
+    <BalanceChart :bundle="bundle" />
 
     <h2>In arrivo</h2>
     <table class="calendar">

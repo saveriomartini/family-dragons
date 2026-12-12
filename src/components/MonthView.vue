@@ -4,6 +4,9 @@ import { computed, ref, watch } from 'vue'
 import { cascadeDetail, cascadeFor, comparedDrilldown, fixedFor, months, monthOfKey, pace, planFor, upcomingRenewals } from '../domain/view.js'
 import { formatAmount } from '../domain/money.js'
 import DrillNode from './DrillNode.vue'
+import CumulativeChart from './charts/CumulativeChart.vue'
+import WaterfallChart from './charts/WaterfallChart.vue'
+import BandsChart from './charts/BandsChart.vue'
 
 const props = defineProps({
   bundle: { type: Object, required: true },
@@ -39,7 +42,6 @@ const usedShare = computed(() => {
   const p = plan.value
   return p && p.disponibile > 0 ? Math.min(1, Math.max(0, p.variabili / p.disponibile)) : 1
 })
-const maxCum = computed(() => Math.max(1, plan.value?.entrate_usate ?? 0, ...cascade.value.levels.map((l) => l.cumulato ?? 0)))
 const fmt = (d) => d.split('-').reverse().join('.')
 </script>
 
@@ -61,6 +63,10 @@ const fmt = (d) => d.split('-').reverse().join('.')
       <div class="hero-sub">Speso {{ money(plan.variabili) }} di {{ money(plan.disponibile) }} disponibili</div>
     </div>
 
+    <h2>Il mese giorno per giorno</h2>
+    <p class="muted small">Spese variabili accumulate nel mese, rispetto al disponibile distribuito sui giorni e a un mese medio.</p>
+    <CumulativeChart :bundle="bundle" :month="month" />
+
     <p v-for="r in soon" :key="r.voce + r.date" class="alert">
       Entro il {{ fmt(r.deadline) }}: decidere se tenere {{ r.label }} (rinnovo il {{ fmt(r.date) }}).
     </p>
@@ -71,7 +77,8 @@ const fmt = (d) => d.split('-').reverse().join('.')
       <template v-if="cascade.firstUncovered">Dal livello {{ cascade.firstUncovered.priorita }} in giù non bastano.</template>
       <template v-else>Questo mese bastano per tutti i livelli.</template>
     </p>
-    <p class="muted small">Tocca un livello per vedere le voci e le spese che lo compongono.</p>
+    <WaterfallChart :bundle="bundle" :month="month" @select="(p) => (openLevel = p && p.startsWith('P') ? p : openLevel)" />
+    <p class="muted small">Tocca una barra o un livello per vedere le voci e le spese che lo compongono.</p>
     <ol class="cascade">
       <li
         v-for="l in [...cascade.levels, ...(cascade.outside ? [cascade.outside] : [])]" :key="l.priorita"
@@ -87,10 +94,6 @@ const fmt = (d) => d.split('-').reverse().join('.')
           </span>
           <span class="amount">{{ money(l.impegno) }}</span>
           <span class="state">{{ l.priorita === 'FC' ? 'a parte' : l.coperto ? '✓' : `manca ${money(l.scoperto)}` }}</span>
-          <span v-if="l.priorita !== 'FC'" class="track" aria-hidden="true">
-            <span class="fill" :style="{ left: `${((l.cumulato - l.impegno) / maxCum) * 100}%`, width: `${(l.impegno / maxCum) * 100}%` }" />
-            <span class="income" :style="{ left: `${(plan.entrate_usate / maxCum) * 100}%` }" />
-          </span>
         </button>
         <div v-if="openLevel === l.priorita && detail" class="level-detail">
           <p class="muted small">
@@ -164,6 +167,8 @@ const fmt = (d) => d.split('-').reverse().join('.')
       Tocca una riga per scendere: gruppo → categoria → esercente → movimenti.
       Confronto con la media dei {{ compared.before }} mesi precedenti<template v-if="compared.fraction < 1">, riportata al {{ Math.round(compared.fraction * 100) }}% del mese già passato</template><template v-if="compared.hasLastYear"> e con lo stesso mese dell'anno scorso</template>.
     </p>
+    <BandsChart :bundle="bundle" :month="month" />
+    <p class="muted small">La banda grigia va dal mese più basso al più alto dei 6 precedenti, la tacca è la media, il punto è questo mese (rosso se ben sopra).</p>
     <p v-if="alerts.length" class="alert">
       Sopra la media:
       <template v-for="(c, i) in alerts" :key="c.key">{{ i ? ', ' : '' }}{{ c.label }} {{ money(c.total) }}{{ c.nuovo ? ' (nuova)' : ` (media ${money(c.media)})` }}</template>.

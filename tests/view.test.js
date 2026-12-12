@@ -164,3 +164,20 @@ describe('confronto con la media', () => {
     expect(find(comparedDrilldown(base, ['2026-12']).tree, 'Ristoranti e bar').annoScorso).toBeNull()
   })
 })
+
+describe('confronto: fisse senza proporzione', () => {
+  it('una spesa fissa del mese in corso si confronta con il mese intero', () => {
+    const m = (id, data, importo, natura) => ({ id, data, conto: 'c', esercente: 'CASSA', esercente_key: 'CASSA', categoria: 'cassa-malati', voce: 'x', importo, natura, priorita: 'P1', in_sospeso: false })
+    const x = {
+      ...demoBundle(TODAY),
+      meta: { schema: 1, dati_al: '2026-12-10', mese_corrente: '2026-12-01' },
+      movimenti: [
+        ...['2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11'].map((mm, i) => m(`f${i}`, `${mm}-07`, -150000, 'obbligatoria')),
+        m('d', '2026-12-07', -155000, 'obbligatoria')
+      ]
+    }
+    const [g] = comparedDrilldown(x, ['2026-12']).tree
+    expect(g.media).toBe(150000)
+    expect(g.alto).toBe(false)
+  })
+})
