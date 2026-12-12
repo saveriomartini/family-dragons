@@ -1,7 +1,7 @@
 <script setup>
 // «Questo mese»: quanto resta, la cascata delle priorità e dove vanno le spese variabili.
 import { computed, ref, watch } from 'vue'
-import { cascadeDetail, cascadeFor, drilldown, fixedFor, months, monthOfKey, pace, planFor, upcomingRenewals, variableFor } from '../domain/view.js'
+import { cascadeDetail, cascadeFor, comparedDrilldown, fixedFor, months, monthOfKey, pace, planFor, upcomingRenewals } from '../domain/view.js'
 import { formatAmount } from '../domain/money.js'
 import DrillNode from './DrillNode.vue'
 
@@ -19,7 +19,9 @@ const idx = computed(() => all.value.indexOf(month.value))
 const plan = computed(() => planFor(props.bundle, month.value))
 const cascade = computed(() => cascadeFor(props.bundle, month.value))
 const fixed = computed(() => fixedFor(props.bundle, month.value))
-const tree = computed(() => drilldown(props.bundle, variableFor(props.bundle, month.value)))
+const compared = computed(() => comparedDrilldown(props.bundle, [month.value], (m) => m.natura === 'variabile'))
+const tree = computed(() => compared.value.tree)
+const alerts = computed(() => tree.value.flatMap((g) => g.children).filter((c) => c.alto || c.nuovo))
 const maxGroup = computed(() => Math.max(1, ...tree.value.map((g) => g.total)))
 const rhythm = computed(() => pace(props.bundle, month.value, props.today))
 const soon = computed(() => upcomingRenewals(props.bundle, props.today, 2).filter((r) => r.deadline && r.deadline >= props.today))
@@ -158,7 +160,14 @@ const fmt = (d) => d.split('-').reverse().join('.')
     </table>
 
     <h2>Dove vanno le spese variabili</h2>
-    <p class="muted small">Tocca una riga per scendere: gruppo → categoria → esercente → movimenti.</p>
+    <p class="muted small">
+      Tocca una riga per scendere: gruppo → categoria → esercente → movimenti.
+      Confronto con la media dei {{ compared.before }} mesi precedenti<template v-if="compared.fraction < 1">, riportata al {{ Math.round(compared.fraction * 100) }}% del mese già passato</template><template v-if="compared.hasLastYear"> e con lo stesso mese dell'anno scorso</template>.
+    </p>
+    <p v-if="alerts.length" class="alert">
+      Sopra la media:
+      <template v-for="(c, i) in alerts" :key="c.key">{{ i ? ', ' : '' }}{{ c.label }} {{ money(c.total) }}{{ c.nuovo ? ' (nuova)' : ` (media ${money(c.media)})` }}</template>.
+    </p>
     <ul class="drill-list root">
       <DrillNode v-for="g in tree" :key="g.key" :node="g" :share="g.total / maxGroup" />
     </ul>

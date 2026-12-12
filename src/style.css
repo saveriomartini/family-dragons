@@ -129,3 +129,11 @@ input[type='file'] { font: inherit; max-width: 100%; }
   .cascade .state { text-align: left; }
   .calendar th:nth-child(4), .calendar td:nth-child(4) { white-space: nowrap; }
 }
+
+/* --- confronto con la media */
+.drill-amount .cmp { display: block; font-size: 0.75rem; font-weight: 400; color: var(--muted); }
+.drill-amount .cmp.high { color: var(--neg); font-weight: 600; }
+@media (max-width: 520px) {
+  .drill-amount { max-width: 58vw; }
+  .drill-amount .cmp { white-space: normal; }
+}

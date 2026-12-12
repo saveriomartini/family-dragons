@@ -189,6 +189,74 @@ export function cascadeDetail(b, month, priorita) {
     .filter((v) => v.quota !== 0 || v.pagato !== 0)
     .sort((a, c) => c.quota - a.quota)
   const level = (m) => m.priorita ?? 'P8'
-  const moves = variableFor(b, month).filter((m) => level(m) === priorita)
-  return { voci, variabili: drilldown(b, moves), nVariabili: moves.length }
+  const filter = (m) => m.natura === 'variabile' && level(m) === priorita
+  const moves = variableFor(b, month).filter(filter)
+  return { voci, variabili: comparedDrilldown(b, [month], filter).tree, nVariabili: moves.length }
+}
+
+// ------------------------------------------------------------------ confronti
+
+const SOGLIA_PCT = 0.3 // +30% sulla media…
+const SOGLIA_CHF = 5000 // …e almeno 50 CHF in più
+
+function movesIn(b, months, filter) {
+  const set = new Set(months)
+  return b.movimenti.filter((m) => set.has(m.data.slice(0, 7)) && filter(m))
+}
+
+function totalsByPath(tree, prefix = '', out = new Map()) {
+  for (const n of tree) {
+    const path = `${prefix}${n.key}`
+    out.set(path, n.total)
+    totalsByPath(n.children, `${path}|`, out)
+  }
+  return out
+}
+
+/**
+ * Quanto del mese è già passato: 1 per i mesi chiusi; per il mese dei dati più recenti
+ * giorno dell'ultimo movimento / giorni del mese.
+ */
+export function monthFraction(b, month) {
+  const last = b.meta.dati_al
+  if (!last || last.slice(0, 7) !== month) return 1
+  const [y, m] = month.split('-').map(Number)
+  return Number(last.slice(8, 10)) / new Date(Date.UTC(y, m, 0)).getUTCDate()
+}
+
+/**
+ * Zoom (gruppo -> categoria -> esercente) dei mesi `months` con, per ogni nodo:
+ *   media      = media mensile dei 6 mesi prima del periodo, moltiplicata per il numero di
+ *                mesi del periodo (l'ultimo, se in corso, conta per la parte già passata);
+ *   annoScorso = stesso periodo dell'anno prima, con la stessa proporzione (null se mancano dati);
+ *   scarto, alto (sopra la media di almeno 30% e 50 CHF), nuovo (niente nei 6 mesi prima).
+ * `filter` sceglie i movimenti (es. solo variabili, solo un livello della cascata).
+ */
+export function comparedDrilldown(b, months, filter = () => true) {
+  const tree = drilldown(b, movesIn(b, months, filter))
+  const seen = new Set(b.movimenti.map((m) => m.data.slice(0, 7)))
+  const before = Array.from({ length: 6 }, (_, i) => addMonths(months[0], -(i + 1))).filter((m) => seen.has(m))
+  const lastYear = months.map((m) => addMonths(m, -12))
+  const hasLastYear = lastYear.every((m) => seen.has(m))
+  const fraction = monthFraction(b, months[months.length - 1])
+  const weight = months.length - 1 + fraction
+  const base = before.length ? totalsByPath(drilldown(b, movesIn(b, before, filter))) : null
+  const ly = hasLastYear ? totalsByPath(drilldown(b, movesIn(b, lastYear, filter))) : null
+
+  const annotate = (nodes, prefix = '') => nodes.map((n) => {
+    const path = `${prefix}${n.key}`
+    const media = base ? Math.round(((base.get(path) ?? 0) / before.length) * weight) : null
+    const annoScorso = ly ? Math.round(((ly.get(path) ?? 0) * weight) / months.length) : null
+    const scarto = media == null ? null : n.total - media
+    return {
+      ...n,
+      media,
+      annoScorso,
+      scarto,
+      alto: media != null && media > 0 && n.total >= media * (1 + SOGLIA_PCT) && scarto >= SOGLIA_CHF,
+      nuovo: media === 0 && n.total >= SOGLIA_CHF,
+      children: annotate(n.children, `${path}|`)
+    }
+  })
+  return { tree: annotate(tree), fraction, before: before.length, hasLastYear }
 }
